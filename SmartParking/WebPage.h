@@ -1,0 +1,287 @@
+#pragma once
+
+#include <Arduino.h>
+
+/**
+ * ============================================================================
+ * MOBİL UYUMLU WEB ARAYÜZÜ (WEBPAGE.H) - KİŞİ B
+ * ============================================================================
+ * ESP'nin Flash belleğinde (PROGMEM) saklanan tek sayfalık modern web arayüzü.
+ * Harici CDN veya internet bağlantısı gerektirmez; cihaz kendi Access Point (AP)
+ * modundayken de telefon tarayıcısından eksiksiz çalışır.
+ * 
+ * Özellikler:
+ *  - Canlı durum güncellemesi (1.5 saniyede bir fetch ile arka planda)
+ *  - 4 Slot renkli kart gösterimi (Yeşil: Boş, Sarı: Rezerve, Kırmızı: Dolu, Flaş: Alarm)
+ *  - Rezerve et / İptal et butonları
+ *  - Rezerve slot için canlı geri sayım sayacı
+ *  - Telefon üzerinden test yapmayı sağlayan "Simülasyon Çekmecesi"
+ *  - Son 10 olay günlüğü (Log) akışı
+ */
+
+const char INDEX_HTML[] PROGMEM = R"rawliteral(
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Akıllı Otopark Paneli</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card-bg: #1e293b;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --green: #10b981;
+      --yellow: #f59e0b;
+      --red: #ef4444;
+      --blue: #3b82f6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background-color: var(--bg); color: var(--text); padding: 14px; padding-bottom: 50px; }
+    
+    .header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 14px; border-bottom: 1px solid #334155; margin-bottom: 16px; }
+    .header h1 { font-size: 1.25rem; font-weight: 700; }
+    .badge { padding: 4px 10px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; background: #334155; }
+    .badge-green { background: rgba(16, 185, 129, 0.2); color: var(--green); border: 1px solid var(--green); }
+    .badge-red { background: rgba(239, 68, 68, 0.2); color: var(--red); border: 1px solid var(--red); animation: pulse 1s infinite; }
+
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+    .alert-banner { display: none; background: #dc2626; color: white; padding: 12px; border-radius: 8px; margin-bottom: 16px; font-weight: bold; text-align: center; }
+
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 20px; }
+    .slot-card {
+      background: var(--card-bg);
+      border-radius: 12px;
+      padding: 14px;
+      border: 2px solid transparent;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 145px;
+      transition: all 0.2s ease;
+    }
+    .slot-card.status-0 { border-color: var(--green); }
+    .slot-card.status-1 { border-color: var(--yellow); }
+    .slot-card.status-2 { border-color: var(--red); }
+    .slot-card.status-3 { border-color: var(--red); animation: pulse 0.8s infinite; background: rgba(239, 68, 68, 0.15); }
+
+    .slot-top { display: flex; justify-content: space-between; align-items: center; }
+    .slot-title { font-size: 1.1rem; font-weight: bold; }
+    .status-pill { font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; }
+    .pill-0 { background: var(--green); color: black; }
+    .pill-1 { background: var(--yellow); color: black; }
+    .pill-2 { background: var(--red); color: white; }
+    .pill-3 { background: #b91c1c; color: white; }
+
+    .slot-info { margin: 10px 0; font-size: 0.85rem; color: var(--text-muted); }
+    .countdown { font-size: 1.1rem; font-weight: 800; color: var(--yellow); }
+
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      transition: 0.15s;
+    }
+    .btn-reserve { background: var(--blue); color: white; width: 100%; }
+    .btn-cancel { background: #475569; color: white; width: 100%; }
+    .btn-reserve:active, .btn-cancel:active { transform: scale(0.96); }
+
+    .section-title { font-size: 0.95rem; font-weight: 700; margin-bottom: 8px; color: var(--text-muted); }
+
+    .sim-panel {
+      background: #1e293b;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 20px;
+      border: 1px dashed #475569;
+    }
+    .sim-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; margin-bottom: 8px; }
+    .btn-sim { background: #334155; color: white; font-size: 0.75rem; padding: 6px 2px; }
+    .btn-sim-nfc { background: #8b5cf6; color: white; width: 100%; margin-top: 6px; }
+
+    .logs-panel { background: var(--card-bg); border-radius: 12px; padding: 12px; font-size: 0.8rem; }
+    .log-item { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #334155; }
+    .log-item:last-child { border-bottom: none; }
+    .log-type { font-weight: bold; margin-right: 6px; }
+  </style>
+</head>
+<body>
+
+  <div id="alertBanner" class="alert-banner">
+    ⚠️ DIKKAT: YANLIS PARK ALGILANDI! (BUZZER AKTIF)
+  </div>
+
+  <div class="header">
+    <div>
+      <h1>🚗 Akıllı Otopark</h1>
+      <span style="font-size:0.75rem; color:var(--text-muted);" id="connectionStatus">Baglaniyor...</span>
+    </div>
+    <div id="freeBadge" class="badge badge-green">Boş: 4 / 4</div>
+  </div>
+
+  <!-- Slot Kartları -->
+  <div class="grid" id="slotsGrid"></div>
+
+  <!-- Parçasız Test İçin Web Simülasyon Paneli -->
+  <div class="sim-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <span style="font-size:0.8rem; font-weight:bold; color:#cbd5e1;">🧪 Telefon Simülasyon Kumandası</span>
+      <span style="font-size:0.7rem; color:#94a3b8;">(Parça gelmeden test)</span>
+    </div>
+    <div class="sim-grid">
+      <button class="btn-sim" onclick="simulate('PARK', 1)">P1 Park</button>
+      <button class="btn-sim" onclick="simulate('PARK', 2)">P2 Park</button>
+      <button class="btn-sim" onclick="simulate('PARK', 3)">P3 Park</button>
+      <button class="btn-sim" onclick="simulate('PARK', 4)">P4 Park</button>
+      <button class="btn-sim" onclick="simulate('LEAVE', 1)">P1 Çıkış</button>
+      <button class="btn-sim" onclick="simulate('LEAVE', 2)">P2 Çıkış</button>
+      <button class="btn-sim" onclick="simulate('LEAVE', 3)">P3 Çıkış</button>
+      <button class="btn-sim" onclick="simulate('LEAVE', 4)">P4 Çıkış</button>
+    </div>
+    <button class="btn-sim-nfc" onclick="simulate('CARD', 0)">💳 Girişte NFC Kart Okut (Bariyer Aç)</button>
+  </div>
+
+  <!-- Olay Günlüğü -->
+  <div class="section-title">📋 Canlı Olay Günlüğü</div>
+  <div class="logs-panel" id="logsList">
+    <div style="color:var(--text-muted); text-align:center;">Kayıtlar bekleniyor...</div>
+  </div>
+
+  <script>
+    let isFetching = false;
+
+    async function updateStatus() {
+      if (isFetching) return;
+      isFetching = true;
+      try {
+        const res = await fetch('/api/status');
+        if (!res.ok) throw new Error('API Hatası');
+        const data = await res.json();
+        
+        document.getElementById('connectionStatus').innerText = 'Canlı Bağlantı (ESP32/AP)';
+        document.getElementById('connectionStatus').style.color = '#10b981';
+
+        // Boş slot sayısı
+        document.getElementById('freeBadge').innerText = `Boş: ${data.freeSlots} / ${data.totalSlots}`;
+        
+        // Yanlış Park Alarm Banner
+        const alertBanner = document.getElementById('alertBanner');
+        if (data.wrongPark) {
+          alertBanner.style.display = 'block';
+        } else {
+          alertBanner.style.display = 'none';
+        }
+
+        // Slot kartlarını çiz
+        renderSlots(data.slots);
+
+        // Logları çiz
+        renderLogs(data.logs);
+
+      } catch (err) {
+        document.getElementById('connectionStatus').innerText = 'Bağlantı Kesildi!';
+        document.getElementById('connectionStatus').style.color = '#ef4444';
+      } finally {
+        isFetching = false;
+      }
+    }
+
+    function renderSlots(slots) {
+      const container = document.getElementById('slotsGrid');
+      let html = '';
+
+      slots.forEach(s => {
+        let actionBtn = '';
+        let extraInfo = '';
+
+        if (s.status === 0) {
+          actionBtn = `<button class="btn-reserve" onclick="reserveSlot(${s.id})">Rezerve Et</button>`;
+          extraInfo = '<span>Park yeri müsait</span>';
+        } else if (s.status === 1) {
+          actionBtn = `<button class="btn-cancel" onclick="cancelSlot(${s.id})">İptal Et</button>`;
+          extraInfo = `<span class="countdown">⏱️ ${s.remainingSec} sn</span>`;
+        } else if (s.status === 2) {
+          extraInfo = '<span style="color:#ef4444; font-weight:bold;">Araç Park Halinde</span>';
+        } else if (s.status === 3) {
+          extraInfo = '<span style="color:#f87171; font-weight:bold;">⚠️ Hatalı Park!</span>';
+        }
+
+        html += `
+          <div class="slot-card status-${s.status}">
+            <div class="slot-top">
+              <span class="slot-title">Slot ${s.id}</span>
+              <span class="status-pill pill-${s.status}">${s.statusText}</span>
+            </div>
+            <div class="slot-info">${extraInfo}</div>
+            ${actionBtn}
+          </div>
+        `;
+      });
+
+      container.innerHTML = html;
+    }
+
+    function renderLogs(logs) {
+      const container = document.getElementById('logsList');
+      if (!logs || logs.length === 0) {
+        container.innerHTML = '<div style="color:var(--text-muted); text-align:center;">Henüz olay yok.</div>';
+        return;
+      }
+
+      let html = '';
+      logs.forEach(l => {
+        html += `
+          <div class="log-item">
+            <div>
+              <span class="log-type">[${l.type}]</span>
+              <span>${l.msg}</span>
+            </div>
+            <span style="color:var(--text-muted); font-size:0.7rem;">${Math.floor(l.time / 1000)}s</span>
+          </div>
+        `;
+      });
+      container.innerHTML = html;
+    }
+
+    async function reserveSlot(id) {
+      try {
+        const res = await fetch(`/api/reserve?slot=${id}`, { method: 'POST' });
+        const data = await res.json();
+        if (!data.success) alert(data.message);
+        updateStatus();
+      } catch (e) {
+        alert('İşlem başarısız.');
+      }
+    }
+
+    async function cancelSlot(id) {
+      try {
+        const res = await fetch(`/api/cancel?slot=${id}`, { method: 'POST' });
+        const data = await res.json();
+        if (!data.success) alert(data.message);
+        updateStatus();
+      } catch (e) {
+        alert('İşlem başarısız.');
+      }
+    }
+
+    async function simulate(action, slotId) {
+      try {
+        await fetch(`/api/simulate?action=${action}&slot=${slotId}`, { method: 'POST' });
+        updateStatus();
+      } catch (e) {}
+    }
+
+    // İlk yükleme ve periyodik sorgulama (1.5 sn)
+    updateStatus();
+    setInterval(updateStatus, 1500);
+  </script>
+</body>
+</html>
+)rawliteral";
+
