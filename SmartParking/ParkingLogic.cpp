@@ -1,10 +1,12 @@
 #include "ParkingLogic.h"
+#include "StorageManager.h"
 
 ParkingLogic::ParkingLogic() {}
 
-void ParkingLogic::init(GlobalParkingState* state, HardwareManager* hw) {
+void ParkingLogic::init(GlobalParkingState* state, HardwareManager* hw, StorageManager* storage) {
     _state = state;
     _hw = hw;
+    _storage = storage;
 
     // Slotları varsayılan başlangıç değerleriyle hazırla
     for (uint8_t i = 0; i < TOTAL_SLOTS; i++) {
@@ -16,9 +18,21 @@ void ParkingLogic::init(GlobalParkingState* state, HardwareManager* hw) {
             DEFAULT_RESERVATION_TIMEOUT_DEMO_MS : DEFAULT_RESERVATION_TIMEOUT_REAL_MS;
     }
 
-    // Başlangıç Demo Kartlarını Kaydet (Çoklu Kart Yapısı)
-    registerCard(AUTHORIZED_NFC_CARD_1, "Demo Surucu 1");
-    registerCard(AUTHORIZED_NFC_CARD_2, "Demo Surucu 2");
+    // Kalıcı hafızadan kayıtlı kartları ve ayarları yüklemeyi dene
+    bool loadedFromStorage = false;
+    if (_storage) {
+        loadedFromStorage = _storage->loadAll(_state);
+    }
+
+    // Eğer hafıza boşsa veya ilk kurulumsa demo kartları kaydet
+    if (!loadedFromStorage || _state->registeredCardCount == 0) {
+        registerCard(AUTHORIZED_NFC_CARD_1, "Demo Surucu 1");
+        registerCard(AUTHORIZED_NFC_CARD_2, "Demo Surucu 2");
+        if (_storage) {
+            _storage->saveCards(*_state);
+            _storage->saveConfig(_state->config);
+        }
+    }
 
     _state->logs.add(EventType::INFO, 0, "Sistem baslatildi. Tum slotlar bos.", millis());
     Serial.println(F("[KISI A] ParkingLogic: Cekirdek Mantik ve FSM Baslatildi."));
@@ -54,6 +68,10 @@ bool ParkingLogic::registerCard(const char* uid, const char* ownerName) {
     }
     card.assignedSlotId = 0;
     _state->registeredCardCount++;
+
+    if (_storage) {
+        _storage->saveCards(*_state);
+    }
 
     Serial.print(F("[KART KAYDEDILDI] UID: "));
     Serial.print(card.uid);
@@ -182,6 +200,10 @@ void ParkingLogic::updateConfig(uint32_t timeoutSeconds, bool demoMode) {
 
     _state->config.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 20;
     _state->config.demoMode = demoMode;
+
+    if (_storage) {
+        _storage->saveConfig(_state->config);
+    }
 
     char msg[48];
     snprintf(msg, sizeof(msg), "Ayar: Demo=%s, Sure=%lus", demoMode ? "1" : "0", (unsigned long)timeoutSeconds);
@@ -410,6 +432,6 @@ void ParkingLogic::_syncActuators(uint32_t nowMs) {
     for (uint8_t i = 0; i < TOTAL_SLOTS; i++) {
         _hw->updateSlotLed(_state->slots[i].id, _state->slots[i].status, nowMs);
     }
-    _hw->updateDisplay(_state->getFreeSlotCount(), _state->hasWrongParkAlert);
+    _hw->updateDisplay(_state->getFreeSlotCount(), _state->hasWrongParkAlert, _state->slots, true, nullptr);
 }
 

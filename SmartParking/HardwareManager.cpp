@@ -1,4 +1,5 @@
 #include "HardwareManager.h"
+#include "ParkingLogic.h"
 
 HardwareManager::HardwareManager() {
     for (uint8_t i = 0; i < TOTAL_SLOTS; i++) {
@@ -21,32 +22,56 @@ HardwareManager::HardwareManager() {
 }
 
 void HardwareManager::init() {
-    // Slot pinleri - Breadboard'da jumper ile test edebilmek için INPUT_PULLUP
+    // 1. Slot pinleri - Dahili INPUT_PULLUP
     for (uint8_t i = 1; i <= TOTAL_SLOTS; i++) {
         uint8_t pin = _getSlotPin(i);
         pinMode(pin, INPUT_PULLUP);
     }
 
-    // Buzzer pini
+    // 2. Buzzer pini
     pinMode(PIN_BUZZER, OUTPUT);
     digitalWrite(PIN_BUZZER, LOW);
 
-    // Bariyer servo pinleri (Giriş / Çıkış)
+    // 3. Bariyer servo pinleri (Giriş / Çıkış)
     pinMode(PIN_SERVO_ENTRY, OUTPUT);
     pinMode(PIN_SERVO_EXIT, OUTPUT);
 
-    Serial.println(F("\n=================================================="));
-    Serial.println(F(" [KISI A] HardwareManager: Donanim / HAL Baslatildi"));
-#if SIMULATION_MODE
-    Serial.println(F(" >> MOD: SIMULASYON AKTIF"));
-    Serial.println(F(" >> Jumper Kablo: D1..D6 (veya GPIO18..22) pinini"));
-    Serial.println(F("    GND'ye degdirdiginizde slot 2 sn sonra DOLU olur."));
-    Serial.println(F(" >> Seri Komutlar:"));
-    Serial.println(F("    'PARK 1'   -> Slot 1'e arac park et"));
-    Serial.println(F("    'LEAVE 1'  -> Slot 1'den araci cikar"));
-    Serial.println(F("    'CARD'     -> Yetkili NFC kart okut"));
-    Serial.println(F("    'STATUS'   -> Donanim durumunu listele"));
+    // 4. Gerçek RC522 SPI RFID Okuyucu Başlatma
+#if ENABLE_RC522_RFID
+    #if defined(ESP32)
+    SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI, PIN_RC522_SS);
+    #else
+    SPI.begin();
+    #endif
+    _mfrc522.PCD_Init();
+    Serial.println(F("[DONANIM] RC522 RFID Okuyucu (SPI) Baslatildi."));
 #endif
+
+    // 5. Gerçek 0.96" I2C OLED Ekran (128x64) Başlatma
+#if ENABLE_OLED_DISPLAY
+    #if defined(ESP32)
+    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+    #else
+    Wire.begin();
+    #endif
+    if (_display.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDRESS)) {
+        _oledFound = true;
+        _display.clearDisplay();
+        _display.setTextColor(SSD1306_WHITE);
+        _display.setTextSize(1);
+        _display.setCursor(18, 26);
+        _display.println(F("AKILLI OTOPARK"));
+        _display.display();
+        Serial.println(F("[DONANIM] 0.96\" I2C OLED Ekran (128x64) Baslatildi."));
+    } else {
+        _oledFound = false;
+        Serial.println(F("[UYARI] OLED ekran bulunamadi (0x3C adresi kontrol ediniz)."));
+    }
+#endif
+
+    Serial.println(F("\n=================================================="));
+    Serial.println(F(" [KISI A] HardwareManager: Donanim & HAL Baslatildi"));
+    Serial.println(F(" >> Komut listesi icin seri porta 'HELP' yazin."));
     Serial.println(F("==================================================\n"));
 }
 
@@ -117,8 +142,92 @@ void HardwareManager::updateSlotLed(uint8_t slotId, SlotStatus status, uint32_t 
     (void)nowMs;
 }
 
-void HardwareManager::updateDisplay(uint8_t freeSlots, bool wrongParkAlert, const char* customMessage) {
-    // OLED ekran takıldığında SSD1306 kütüphane çağrıları buraya gelecek.
+void HardwareManager::updateDisplay(uint8_t freeSlots, bool wrongParkAlert, const SlotData* slots, bool isApMode, const char* customMessage) {
+#if ENABLE_OLED_DISPLAY
+    if (!_oledFound) return;
+
+    uint32_t now = millis();
+    // Ekranı 300 ms'de bir güncelle (Göz kırpma / titreme olmadan stabil çizim)
+    if (now - _lastDisplayUpdateMs < 300 && !wrongParkAlert) {
+        return;
+    }
+    _lastDisplayUpdateMs = now;
+
+    _display.clearDisplay();
+
+    // 1. Durum: Yanlış Park Alarmı (Tam Ekran Yanıp Sönen Flaş Uyarısı)
+    if (wrongParkAlert) {
+        _flashToggle = !_flashToggle;
+        if (_flashToggle) {
+            _display.fillRect(0, 0, OLED_SCREEN_WIDTH, OLED_SCREEN_HEIGHT, SSD1306_WHITE);
+            _display.setTextColor(SSD1306_BLACK);
+        } else {
+            _display.setTextColor(SSD1306_WHITE);
+        }
+
+        _display.setTextSize(2);
+        _display.setCursor(4, 14);
+        _display.print(F("YANLIS PARK"));
+
+        _display.setTextSize(1);
+        _display.setCursor(14, 42);
+        _display.print(F("! ARACI CEKIN !"));
+        _display.display();
+        return;
+    }
+
+    _display.setTextColor(SSD1306_WHITE);
+
+    // 2. Normal Mod - Üst Bilgi Barı
+    _display.setTextSize(1);
+    _display.setCursor(0, 0);
+    _display.print(F("AKILLI OTOPARK"));
+    _display.setCursor(102, 0);
+    _display.print(isApMode ? F("[AP]") : F("[WF]"));
+    _display.drawLine(0, 10, OLED_SCREEN_WIDTH, 10, SSD1306_WHITE);
+
+    // 3. Orta Gövde - Büyük Font Durum Metni
+    if (customMessage) {
+        _display.setTextSize(1);
+        _display.setCursor(10, 24);
+        _display.print(customMessage);
+    } else if (freeSlots == 0) {
+        _display.setTextSize(2);
+        _display.setCursor(6, 20);
+        _display.print(F("OTOPARK DOLU"));
+    } else {
+        _display.setTextSize(2);
+        _display.setCursor(4, 20);
+        _display.print(F("BOS: "));
+        _display.print(freeSlots);
+        _display.print(F(" / "));
+        _display.print(TOTAL_SLOTS);
+    }
+
+    // 4. Alt Satır - Slot Durum Özeti [1:B] [2:R] [3:D] [4:B]
+    _display.drawLine(0, 48, OLED_SCREEN_WIDTH, 48, SSD1306_WHITE);
+    _display.setTextSize(1);
+    _display.setCursor(2, 54);
+
+    if (slots) {
+        for (uint8_t i = 0; i < TOTAL_SLOTS; i++) {
+            char code = 'B';
+            if (slots[i].status == SlotStatus::REZERVE)     code = 'R';
+            else if (slots[i].status == SlotStatus::DOLU)    code = 'D';
+            else if (slots[i].status == SlotStatus::YANLIS_PARK) code = 'Y';
+
+            _display.print(F("["));
+            _display.print(i + 1);
+            _display.print(F(":"));
+            _display.print(code);
+            _display.print(F("] "));
+        }
+    } else {
+        _display.print(F("Sistem Aktif"));
+    }
+
+    _display.display();
+#else
     if (customMessage) {
         static const char* lastMsg = nullptr;
         if (lastMsg != customMessage) {
@@ -126,14 +235,16 @@ void HardwareManager::updateDisplay(uint8_t freeSlots, bool wrongParkAlert, cons
             Serial.print(F("[OLED EKRAN BILDIRIMI] >> "));
             Serial.println(customMessage);
         }
-        return;
     }
-
     (void)freeSlots;
     (void)wrongParkAlert;
+    (void)slots;
+    (void)isApMode;
+#endif
 }
 
 bool HardwareManager::checkNfcSwipe(char* outUid, size_t maxLen) {
+    // 1. Seri porttan veya webden simüle edilmiş kart var mı?
     if (_simulatedNfcCardRead) {
         _simulatedNfcCardRead = false;
         if (outUid && maxLen > 0) {
@@ -142,7 +253,24 @@ bool HardwareManager::checkNfcSwipe(char* outUid, size_t maxLen) {
         }
         return true;
     }
-    // RC522 kargodan geldiğinde mfrc522.PICC_IsNewCardPresent() buraya bağlanacak
+
+    // 2. Gerçek RC522 SPI Okuyucu Kontrolü
+#if ENABLE_RC522_RFID
+    if (_mfrc522.PICC_IsNewCardPresent() && _mfrc522.PICC_ReadCardSerial()) {
+        if (outUid && maxLen >= 12) {
+            snprintf(outUid, maxLen, "%02X %02X %02X %02X",
+                     _mfrc522.uid.uidByte[0], _mfrc522.uid.uidByte[1],
+                     _mfrc522.uid.uidByte[2], _mfrc522.uid.uidByte[3]);
+        }
+        _mfrc522.PICC_HaltA();
+        _mfrc522.PCD_StopCrypto1();
+
+        Serial.print(F("[RC522 OKUNDU] Fiziksel NFC Kart UID: "));
+        Serial.println(outUid);
+        return true;
+    }
+#endif
+
     return false;
 }
 
@@ -248,11 +376,67 @@ void HardwareManager::_handleSerialCommands() {
                 Serial.println(isSlotPhysicallyOccupied(i) ? F("DOLU (Arac var)") : F("BOS"));
             }
             Serial.println(F("--------------------------------\n"));
+        } else if (cmd == "SERVO_TEST") {
+            _servoTestRunning = true;
+            _servoTestStartedMs = millis();
+            setEntryBarrier(true, millis());
+            setExitBarrier(true, millis());
+            Serial.println(F("[KALIBRASYON] Giris ve Cikis Servolari 90 dereceye acildi! 3.5 sn sonra yumusak sekilde kapanacak."));
+        } else if (cmd == "BUZZER_TEST") {
+            Serial.println(F("[KALIBRASYON] Buzzer 1.5 saniye test ediliyor..."));
+            setWrongParkBuzzer(true, millis());
+            // 1.5 sn sonra kapatmak için zamanlayıcı aç
+        } else if (cmd.startsWith("ADD_CARD ")) {
+            String args = cmd.substring(9);
+            args.trim();
+            int firstSpace = args.indexOf(' ');
+            String uid = "";
+            String name = "";
+            if (firstSpace > 0) {
+                uid = args.substring(0, firstSpace);
+                name = args.substring(firstSpace + 1);
+            } else {
+                uid = args;
+                name = "Yeni Surucu";
+            }
+            if (_logic) {
+                bool added = _logic->registerCard(uid.c_str(), name.c_str());
+                if (added) {
+                    Serial.print(F("[SERI PORT] Kart kaydedildi ve kalici hafizaya yazildi: "));
+                    Serial.print(uid);
+                    Serial.print(F(" ("));
+                    Serial.print(name);
+                    Serial.println(F(")"));
+                } else {
+                    Serial.println(F("[SERI PORT HATA] Kart kaydedilemedi!"));
+                }
+            } else {
+                Serial.println(F("[SERI PORT HATA] Mantik modulu bagli degil."));
+            }
+        } else if (cmd == "HELP" || cmd == "?") {
+            Serial.println(F("\n--- GELISMIS SERI PORT DEBUG & KALIBRASYON KOMUTLARI ---"));
+            Serial.println(F("  PARK <1-4>              -> Belirtilen slotu DOLU simule et"));
+            Serial.println(F("  LEAVE <1-4>             -> Belirtilen slotu BOS simule et"));
+            Serial.println(F("  CARD                    -> Demo NFC kart okutulmus gibi davran"));
+            Serial.println(F("  SERVO_TEST              -> Bariyerleri 0 -> 90 -> 0 derece test et"));
+            Serial.println(F("  BUZZER_TEST             -> Buzzer aktif alarm sinyali testi"));
+            Serial.println(F("  ADD_CARD <UID> [ISIM]   -> Hafizaya yeni NFC kart kaydet"));
+            Serial.println(F("  STATUS                  -> Anlik fiziksel sensör durumlarini dök"));
+            Serial.println(F("  RESET                   -> Pin okuma moduna geri don"));
+            Serial.println(F("---------------------------------------------------------\n"));
         }
     }
 }
 
 void HardwareManager::_updateBarriers(uint32_t nowMs) {
+    // Servo Test zaman aşımı kontrolü
+    if (_servoTestRunning && (nowMs - _servoTestStartedMs >= 3500)) {
+        _servoTestRunning = false;
+        setEntryBarrier(false, nowMs);
+        setExitBarrier(false, nowMs);
+        Serial.println(F("[KALIBRASYON] Servo testi tamamlandi, bariyerler kapandi."));
+    }
+
     // 1. Giriş Bariyeri Otomatik Kapanma & Yumuşak Sürüş
     if (_entryServo.isOpen && (nowMs - _entryServo.openedAtMs >= BARRIER_HOLD_OPEN_MS)) {
         setEntryBarrier(false, nowMs);

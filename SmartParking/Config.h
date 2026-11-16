@@ -17,11 +17,22 @@
  */
 
 // ----------------------------------------------------------------------------
-// 1. ÇALIŞMA MODU AYARLARI
+// 1. ÇALIŞMA MODU VE DONANIM SÜRÜCÜ AYARLARI
 // ----------------------------------------------------------------------------
 // 1: Jumper kablo veya seri port ile simülasyon (Parçalar gelmeden)
-// 0: Gerçek sensörler, servolar ve RC522 bağlı
+// 0: Gerçek fiziksel sensörler, servolar ve RC522 aktif
 #define SIMULATION_MODE 1
+
+// Donanım Sürücüleri Etkinleştirme Bayrakları
+// Arduino IDE'ye Adafruit SSD1306 ve MFRC522 kütüphaneleri kurulduğunda 1 yapılır
+#define ENABLE_OLED_DISPLAY 1
+#define ENABLE_RC522_RFID   1
+
+// OLED Ekran Parametreleri (0.96" I2C 128x64)
+constexpr uint8_t  OLED_SCREEN_WIDTH  = 128;
+constexpr uint8_t  OLED_SCREEN_HEIGHT = 64;
+constexpr uint8_t  OLED_I2C_ADDRESS   = 0x3C;
+constexpr int8_t   OLED_RESET_PIN     = -1; // Reset pini kullanılmıyor
 
 // Seri haberleşme hızı
 constexpr uint32_t SERIAL_BAUD_RATE = 115200;

@@ -4,6 +4,9 @@
 #include "State.h"
 #include "HardwareManager.h"
 
+// Forward declaration
+class StorageManager;
+
 /**
  * ============================================================================
  * PARK ÇEKİRDEK MANTIĞI & DURUM MAKİNESİ (PARKING LOGIC) - KİŞİ A
@@ -19,7 +22,7 @@ public:
     ParkingLogic();
 
     // Çekirdek mantığı başlatır ve referansları bağlar
-    void init(GlobalParkingState* state, HardwareManager* hw);
+    void init(GlobalParkingState* state, HardwareManager* hw, StorageManager* storage = nullptr);
 
     // Her döngüde (loop) durum makinesini günceller
     void update(uint32_t nowMs);
@@ -38,6 +41,7 @@ public:
 private:
     GlobalParkingState* _state{nullptr};
     HardwareManager*    _hw{nullptr};
+    StorageManager*     _storage{nullptr};
 
     // NFC ile giriş yapmış ve park etmeyi bekleyen rezerve slot ID'si (1..4, 0 ise yok)
     uint8_t             _authorizedPendingSlot{0};

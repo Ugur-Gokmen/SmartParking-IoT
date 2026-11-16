@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include "Config.h"
 #include "State.h"
+#include "StorageManager.h"
 #include "HardwareManager.h"
 #include "ParkingLogic.h"
 #include "WebServerManager.h"
@@ -18,6 +19,7 @@
 
 // Global Sistem Nesneleri
 GlobalParkingState globalState;
+StorageManager     storage;
 HardwareManager    hardware;
 ParkingLogic       parkingLogic;
 WebServerManager   webServer;
@@ -31,13 +33,17 @@ void setup() {
     Serial.println(F("    AKILLI OTOPARK SISTEMI - SURUM 1.0 (MODULER C++)     "));
     Serial.println(F("========================================================"));
 
-    // 2. Donanım Katmanı Başlatma (Kişi A)
+    // 2. Kalıcı Hafıza Başlatma (Preferences / EEPROM)
+    storage.init();
+
+    // 3. Donanım Katmanı Başlatma (Kişi A)
     hardware.init();
+    hardware.setLogicReference(&parkingLogic);
 
-    // 3. Çekirdek Mantık & Durum Makinesi Başlatma (Kişi A)
-    parkingLogic.init(&globalState, &hardware);
+    // 4. Çekirdek Mantık & Durum Makinesi Başlatma (Kişi A)
+    parkingLogic.init(&globalState, &hardware, &storage);
 
-    // 4. Wi-Fi ve Web Sunucusu Başlatma (Kişi B)
+    // 5. Wi-Fi ve Web Sunucusu Başlatma (Kişi B)
     webServer.init(&globalState, &parkingLogic, &hardware);
 
     Serial.println(F(">> Sistem tamamen calisir durumda!"));
