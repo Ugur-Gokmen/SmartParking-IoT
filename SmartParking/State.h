@@ -90,6 +90,17 @@ inline const char* eventTypeToString(EventType type) {
 // 3. VERİ MODELLERİ (DATA STRUCTURES)
 // ----------------------------------------------------------------------------
 
+constexpr uint8_t MAX_REGISTERED_CARDS = 8;
+
+/**
+ * @brief Dinamik NFC Kart Tanımı
+ */
+struct RegisteredCard {
+    char    uid[16]{0};
+    char    ownerName[24]{0};
+    uint8_t assignedSlotId{0}; // 0: Herhangi bir slota atanmamış
+};
+
 /**
  * @brief Tek bir park slotunun anlık durumu
  */
@@ -199,6 +210,8 @@ struct GlobalParkingState {
     SlotData       slots[TOTAL_SLOTS];
     SystemConfig   config;
     EventLogBuffer logs;
+    RegisteredCard registeredCards[MAX_REGISTERED_CARDS];
+    uint8_t        registeredCardCount{0};
     bool           hasWrongParkAlert{false}; // Aktif yanlış park alarmı var mı?
     bool           entryBarrierOpen{false};  // Giriş bariyerinin durumu
     bool           exitBarrierOpen{false};   // Çıkış bariyerinin durumu
@@ -215,10 +228,17 @@ struct GlobalParkingState {
         }
         return freeCount;
     }
+
+    /**
+     * @brief Otopark tamamen dolu mu?
+     */
+    bool isFull() const {
+        return getFreeSlotCount() == 0;
+    }
 };
 
 // ----------------------------------------------------------------------------
-// 6. JSON API SÖZLEŞMESİ & SERİLEŞTİRME YARDIMCISI
+// 6. JSON API SÖZLEŞMESİ & SERİLEŞTİRME YARDIMCILARI
 // ----------------------------------------------------------------------------
 
 /**
@@ -229,9 +249,10 @@ inline size_t serializeStatusJson(const GlobalParkingState& state, uint32_t nowM
     if (!outputBuffer || maxLen == 0) return 0;
 
     int written = snprintf(outputBuffer, maxLen,
-        "{\"freeSlots\":%u,\"totalSlots\":%u,\"demoMode\":%s,\"timeoutSec\":%lu,\"wrongPark\":%s,\"barrier\":{\"entry\":%s,\"exit\":%s},\"slots\":[",
+        "{\"freeSlots\":%u,\"totalSlots\":%u,\"isFull\":%s,\"demoMode\":%s,\"timeoutSec\":%lu,\"wrongPark\":%s,\"barrier\":{\"entry\":%s,\"exit\":%s},\"slots\":[",
         state.getFreeSlotCount(),
         TOTAL_SLOTS,
+        state.isFull() ? "true" : "false",
         state.config.demoMode ? "true" : "false",
         (unsigned long)state.config.timeoutSeconds,
         state.hasWrongParkAlert ? "true" : "false",
@@ -248,12 +269,13 @@ inline size_t serializeStatusJson(const GlobalParkingState& state, uint32_t nowM
         uint32_t remSec = s.getRemainingTimeSeconds(nowMs);
         
         written = snprintf(outputBuffer + currentLen, maxLen - currentLen,
-            "%s{\"id\":%u,\"status\":%u,\"statusText\":\"%s\",\"remainingSec\":%lu}",
+            "%s{\"id\":%u,\"status\":%u,\"statusText\":\"%s\",\"remainingSec\":%lu,\"assignedCard\":\"%s\"}",
             (i > 0) ? "," : "",
             s.id,
             static_cast<uint8_t>(s.status),
             slotStatusToString(s.status),
-            (unsigned long)remSec
+            (unsigned long)remSec,
+            s.assignedUid
         );
 
         if (written < 0 || (currentLen + (size_t)written) >= maxLen) break;
@@ -286,6 +308,37 @@ inline size_t serializeStatusJson(const GlobalParkingState& state, uint32_t nowM
     }
 
     // Kapanış
+    written = snprintf(outputBuffer + currentLen, maxLen - currentLen, "]}");
+    if (written > 0 && (currentLen + (size_t)written) < maxLen) {
+        currentLen += (size_t)written;
+    }
+
+    return currentLen;
+}
+
+/**
+ * @brief GET /api/cards çağrısı için kayıtlı kartları JSON dizisi olarak serileştirir.
+ */
+inline size_t serializeCardsJson(const GlobalParkingState& state, char* outputBuffer, size_t maxLen) {
+    if (!outputBuffer || maxLen == 0) return 0;
+
+    int written = snprintf(outputBuffer, maxLen, "{\"count\":%u,\"cards\":[", state.registeredCardCount);
+    if (written < 0 || (size_t)written >= maxLen) return 0;
+    size_t currentLen = (size_t)written;
+
+    for (uint8_t i = 0; i < state.registeredCardCount; i++) {
+        const RegisteredCard& c = state.registeredCards[i];
+        written = snprintf(outputBuffer + currentLen, maxLen - currentLen,
+            "%s{\"uid\":\"%s\",\"owner\":\"%s\",\"assignedSlot\":%u}",
+            (i > 0) ? "," : "",
+            c.uid,
+            c.ownerName,
+            c.assignedSlotId
+        );
+        if (written < 0 || (currentLen + (size_t)written) >= maxLen) break;
+        currentLen += (size_t)written;
+    }
+
     written = snprintf(outputBuffer + currentLen, maxLen - currentLen, "]}");
     if (written > 0 && (currentLen + (size_t)written) < maxLen) {
         currentLen += (size_t)written;

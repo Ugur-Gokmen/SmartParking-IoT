@@ -96,14 +96,36 @@ void WebServerManager::_setupRoutes() {
         _handleApiConfig();
     });
 
-    // 6. Test / Simülasyon API'si (Telefon üzerinden sensör testi)
+    // 6. Kayıtlı Kartları Listeleme API'si (GET /api/cards)
+    _server.on("/api/cards", HTTP_GET, [this]() {
+        _handleApiCardsGet();
+    });
+
+    // 7. Yeni Kart Kaydetme API'si (POST /api/cards)
+    _server.on("/api/cards", HTTP_POST, [this]() {
+        _handleApiCardsPost();
+    });
+
+    // 8. Test / Simülasyon API'si (Telefon üzerinden sensör testi)
     _server.on("/api/simulate", HTTP_POST, [this]() {
         _handleApiSimulate();
     });
 
+    // CORS Preflight (OPTIONS) Desteği
+    _server.on("/api/status", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
+    _server.on("/api/reserve", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
+    _server.on("/api/cancel", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
+    _server.on("/api/config", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
+    _server.on("/api/cards", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
+    _server.on("/api/simulate", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
+
     // 404 Sayfası
     _server.onNotFound([this]() {
-        _server.send(404, "text/plain", "404: Sayfa Bulunamadi");
+        if (_server.method() == HTTP_OPTIONS) {
+            _handleCorsPreflight();
+        } else {
+            _server.send(404, "text/plain", "404: Sayfa Bulunamadi");
+        }
     });
 }
 
@@ -111,19 +133,33 @@ void WebServerManager::_handleRoot() {
     _server.send_P(200, "text/html", INDEX_HTML);
 }
 
+void WebServerManager::_handleCorsPreflight() {
+    _server.sendHeader("Access-Control-Allow-Origin", "*");
+    _server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    _server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    _server.send(204);
+}
+
+void WebServerManager::_sendJsonResponse(int code, const char* json) {
+    _server.sendHeader("Access-Control-Allow-Origin", "*");
+    _server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    _server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    _server.send(code, "application/json", json ? json : "{}");
+}
+
 void WebServerManager::_handleApiStatus() {
     if (!_state) {
-        _server.send(500, "application/json", "{\"error\":\"State not initialized\"}");
+        _sendJsonResponse(500, "{\"error\":\"State not initialized\"}");
         return;
     }
 
-    size_t len = serializeStatusJson(*_state, millis(), _jsonBuffer, sizeof(_jsonBuffer));
-    _server.send(200, "application/json", _jsonBuffer);
+    serializeStatusJson(*_state, millis(), _jsonBuffer, sizeof(_jsonBuffer));
+    _sendJsonResponse(200, _jsonBuffer);
 }
 
 void WebServerManager::_handleApiReserve() {
     if (!_logic || !_server.hasArg("slot")) {
-        _server.send(400, "application/json", "{\"success\":false,\"message\":\"'slot' parametresi eksik!\"}");
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"'slot' parametresi eksik!\"}");
         return;
     }
 
@@ -132,15 +168,15 @@ void WebServerManager::_handleApiReserve() {
     bool success = _logic->reserveSlot(slotId, millis(), cardArg);
 
     if (success) {
-        _server.send(200, "application/json", "{\"success\":true,\"message\":\"Rezervasyon basarili!\"}");
+        _sendJsonResponse(200, "{\"success\":true,\"message\":\"Rezervasyon basarili!\"}");
     } else {
-        _server.send(409, "application/json", "{\"success\":false,\"message\":\"Bu slot bos degil veya rezerve edilemez!\"}");
+        _sendJsonResponse(409, "{\"success\":false,\"message\":\"Bu slot bos degil veya bu kart baska bir yerde rezerve!\"}");
     }
 }
 
 void WebServerManager::_handleApiCancel() {
     if (!_logic || !_server.hasArg("slot")) {
-        _server.send(400, "application/json", "{\"success\":false,\"message\":\"'slot' parametresi eksik!\"}");
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"'slot' parametresi eksik!\"}");
         return;
     }
 
@@ -148,9 +184,9 @@ void WebServerManager::_handleApiCancel() {
     bool success = _logic->cancelReservation(slotId, millis());
 
     if (success) {
-        _server.send(200, "application/json", "{\"success\":true,\"message\":\"Rezervasyon iptal edildi.\"}");
+        _sendJsonResponse(200, "{\"success\":true,\"message\":\"Rezervasyon iptal edildi.\"}");
     } else {
-        _server.send(400, "application/json", "{\"success\":false,\"message\":\"Iptal edilecek aktif rezervasyon yok.\"}");
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Iptal edilecek aktif rezervasyon yok.\"}");
     }
 }
 
@@ -161,12 +197,39 @@ void WebServerManager::_handleApiConfig() {
     bool demoMode = _server.hasArg("demo") ? (_server.arg("demo").toInt() == 1) : true;
 
     _logic->updateConfig(timeout, demoMode);
-    _server.send(200, "application/json", "{\"success\":true,\"message\":\"Ayarlar guncellendi.\"}");
+    _sendJsonResponse(200, "{\"success\":true,\"message\":\"Ayarlar guncellendi.\"}");
+}
+
+void WebServerManager::_handleApiCardsGet() {
+    if (!_state) {
+        _sendJsonResponse(500, "{\"error\":\"State not initialized\"}");
+        return;
+    }
+
+    serializeCardsJson(*_state, _jsonBuffer, sizeof(_jsonBuffer));
+    _sendJsonResponse(200, _jsonBuffer);
+}
+
+void WebServerManager::_handleApiCardsPost() {
+    if (!_logic || !_server.hasArg("uid")) {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"'uid' parametresi zorunludur!\"}");
+        return;
+    }
+
+    String uid = _server.arg("uid");
+    String name = _server.hasArg("name") ? _server.arg("name") : "";
+
+    bool success = _logic->registerCard(uid.c_str(), name.length() > 0 ? name.c_str() : nullptr);
+    if (success) {
+        _sendJsonResponse(200, "{\"success\":true,\"message\":\"Kart basariyla kaydedildi.\"}");
+    } else {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Kart kaydedilemedi (Limit asildi veya gecersiz UID).\"}");
+    }
 }
 
 void WebServerManager::_handleApiSimulate() {
     if (!_server.hasArg("action") || !_hw) {
-        _server.send(400, "application/json", "{\"error\":\"Eksik parametre\"}");
+        _sendJsonResponse(400, "{\"error\":\"Eksik parametre\"}");
         return;
     }
 
@@ -174,12 +237,13 @@ void WebServerManager::_handleApiSimulate() {
     int slot = _server.hasArg("slot") ? _server.arg("slot").toInt() : 0;
 
     if (action == "CARD") {
-        _hw->simulateNfcCard(AUTHORIZED_NFC_UID_DEMO);
+        String cardUid = _server.hasArg("uid") ? _server.arg("uid") : AUTHORIZED_NFC_UID_DEMO;
+        _hw->simulateNfcCard(cardUid.c_str());
     } else if (action == "PARK" && slot >= 1 && slot <= TOTAL_SLOTS) {
         _hw->simulateSlot((uint8_t)slot, true);
     } else if (action == "LEAVE" && slot >= 1 && slot <= TOTAL_SLOTS) {
         _hw->simulateSlot((uint8_t)slot, false);
     }
 
-    _server.send(200, "application/json", "{\"success\":true}");
+    _sendJsonResponse(200, "{\"success\":true}");
 }

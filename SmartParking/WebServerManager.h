@@ -53,6 +53,12 @@ private:
     void _handleApiReserve();
     void _handleApiCancel();
     void _handleApiConfig();
+    void _handleApiCardsGet();
+    void _handleApiCardsPost();
     void _handleApiSimulate();
+    void _handleCorsPreflight();
+
+    // CORS & JSON Yanıt Yardımcısı
+    void _sendJsonResponse(int code, const char* json);
 };
 

@@ -47,8 +47,8 @@ public:
     // Slot LED göstergesi (Duruma göre yeşil/sarı/kırmızı)
     void updateSlotLed(uint8_t slotId, SlotStatus status, uint32_t nowMs);
 
-    // OLED ekran bilgilendirmesi
-    void updateDisplay(uint8_t freeSlots, bool wrongParkAlert);
+    // OLED ekran bilgilendirmesi (Otopark dolu, alarm veya normal durum)
+    void updateDisplay(uint8_t freeSlots, bool wrongParkAlert, const char* customMessage = nullptr);
 
     // Simüle edilmiş veya donanımsal NFC kart okundu mu?
     bool checkNfcSwipe(char* outUid, size_t maxLen);
@@ -57,7 +57,25 @@ public:
     void simulateSlot(uint8_t slotId, bool occupied);
     void simulateNfcCard(const char* uid);
 
+    // Bariyer anlık açı bilgileri
+    int getEntryBarrierAngle() const;
+    int getExitBarrierAngle() const;
+
 private:
+    // Bloklamayan, adım adım yumuşak servo kontrol yapısı
+    struct SmoothBarrierServo {
+        uint8_t  pin{0};
+        int      currentAngle{SERVO_BARRIER_CLOSED_ANGLE};
+        int      targetAngle{SERVO_BARRIER_CLOSED_ANGLE};
+        uint32_t lastStepMs{0};
+        uint32_t stepIntervalMs{20}; // Yumuşak hareket adımı (20ms'de bir 2 derece)
+        bool     isOpen{false};
+        uint32_t openedAtMs{0};
+    };
+
+    SmoothBarrierServo _entryServo;
+    SmoothBarrierServo _exitServo;
+
     // 4 Slot için sensör debounce verisi
     struct SlotDebounce {
         int      rawState{HIGH};
@@ -66,13 +84,6 @@ private:
         bool     forceSimulatedState{false}; // Seri port simülasyonu için
         bool     simulatedOccupied{false};
     } _debounces[TOTAL_SLOTS];
-
-    // Bariyer zamanlayıcıları
-    bool     _entryBarrierOpen{false};
-    uint32_t _entryBarrierOpenedAtMs{0};
-
-    bool     _exitBarrierOpen{false};
-    uint32_t _exitBarrierOpenedAtMs{0};
 
     // Buzzer durum ve yanıp sönme (blink) zamanlayıcısı
     bool     _buzzerActive{false};

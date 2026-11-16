@@ -8,6 +8,16 @@ HardwareManager::HardwareManager() {
         _debounces[i].forceSimulatedState = false;
         _debounces[i].simulatedOccupied = false;
     }
+
+    _entryServo.pin = PIN_SERVO_ENTRY;
+    _entryServo.currentAngle = SERVO_BARRIER_CLOSED_ANGLE;
+    _entryServo.targetAngle = SERVO_BARRIER_CLOSED_ANGLE;
+    _entryServo.stepIntervalMs = 25; // 25ms'de bir 2 derece yumuşak iniş
+
+    _exitServo.pin = PIN_SERVO_EXIT;
+    _exitServo.currentAngle = SERVO_BARRIER_CLOSED_ANGLE;
+    _exitServo.targetAngle = SERVO_BARRIER_CLOSED_ANGLE;
+    _exitServo.stepIntervalMs = 25;
 }
 
 void HardwareManager::init() {
@@ -61,23 +71,33 @@ bool HardwareManager::isSlotPhysicallyOccupied(uint8_t slotId) const {
 }
 
 void HardwareManager::setEntryBarrier(bool open, uint32_t nowMs) {
-    _entryBarrierOpen = open;
+    _entryServo.isOpen = open;
+    _entryServo.targetAngle = open ? SERVO_BARRIER_OPEN_ANGLE : SERVO_BARRIER_CLOSED_ANGLE;
     if (open) {
-        _entryBarrierOpenedAtMs = nowMs;
-        Serial.println(F("[DONANIM] >> Giris Bariyeri ACILDI (Servo -> 90 derece)"));
+        _entryServo.openedAtMs = nowMs;
+        Serial.println(F("[DONANIM] >> Giris Bariyeri ACILIYOR (Yumusak Hareket -> 90 derece)"));
     } else {
-        Serial.println(F("[DONANIM] >> Giris Bariyeri KAPANDI (Servo -> 0 derece)"));
+        Serial.println(F("[DONANIM] >> Giris Bariyeri KAPANIYOR (Guvenli Adim Adim -> 0 derece)"));
     }
 }
 
 void HardwareManager::setExitBarrier(bool open, uint32_t nowMs) {
-    _exitBarrierOpen = open;
+    _exitServo.isOpen = open;
+    _exitServo.targetAngle = open ? SERVO_BARRIER_OPEN_ANGLE : SERVO_BARRIER_CLOSED_ANGLE;
     if (open) {
-        _exitBarrierOpenedAtMs = nowMs;
-        Serial.println(F("[DONANIM] >> Cikis Bariyeri ACILDI (Servo -> 90 derece)"));
+        _exitServo.openedAtMs = nowMs;
+        Serial.println(F("[DONANIM] >> Cikis Bariyeri ACILIYOR (Yumusak Hareket -> 90 derece)"));
     } else {
-        Serial.println(F("[DONANIM] >> Cikis Bariyeri KAPANDI (Servo -> 0 derece)"));
+        Serial.println(F("[DONANIM] >> Cikis Bariyeri KAPANIYOR (Guvenli Adim Adim -> 0 derece)"));
     }
+}
+
+int HardwareManager::getEntryBarrierAngle() const {
+    return _entryServo.currentAngle;
+}
+
+int HardwareManager::getExitBarrierAngle() const {
+    return _exitServo.currentAngle;
 }
 
 void HardwareManager::setWrongParkBuzzer(bool active, uint32_t nowMs) {
@@ -92,14 +112,23 @@ void HardwareManager::setWrongParkBuzzer(bool active, uint32_t nowMs) {
 
 void HardwareManager::updateSlotLed(uint8_t slotId, SlotStatus status, uint32_t nowMs) {
     // WS2812 şerit veya standart LED'ler takıldığında burası doğrudan pin kontrolü yapacak.
-    // Şimdilik seri monitörde durum değişimlerinde bilgi üretilir.
     (void)slotId;
     (void)status;
     (void)nowMs;
 }
 
-void HardwareManager::updateDisplay(uint8_t freeSlots, bool wrongParkAlert) {
+void HardwareManager::updateDisplay(uint8_t freeSlots, bool wrongParkAlert, const char* customMessage) {
     // OLED ekran takıldığında SSD1306 kütüphane çağrıları buraya gelecek.
+    if (customMessage) {
+        static const char* lastMsg = nullptr;
+        if (lastMsg != customMessage) {
+            lastMsg = customMessage;
+            Serial.print(F("[OLED EKRAN BILDIRIMI] >> "));
+            Serial.println(customMessage);
+        }
+        return;
+    }
+
     (void)freeSlots;
     (void)wrongParkAlert;
 }
@@ -224,14 +253,38 @@ void HardwareManager::_handleSerialCommands() {
 }
 
 void HardwareManager::_updateBarriers(uint32_t nowMs) {
-    // Giriş bariyeri otomatik kapanma süresi doldu mu?
-    if (_entryBarrierOpen && (nowMs - _entryBarrierOpenedAtMs >= BARRIER_HOLD_OPEN_MS)) {
+    // 1. Giriş Bariyeri Otomatik Kapanma & Yumuşak Sürüş
+    if (_entryServo.isOpen && (nowMs - _entryServo.openedAtMs >= BARRIER_HOLD_OPEN_MS)) {
         setEntryBarrier(false, nowMs);
     }
+    if (_entryServo.currentAngle != _entryServo.targetAngle) {
+        if (nowMs - _entryServo.lastStepMs >= _entryServo.stepIntervalMs) {
+            _entryServo.lastStepMs = nowMs;
+            if (_entryServo.currentAngle < _entryServo.targetAngle) {
+                _entryServo.currentAngle += 3; // Açılırken seri
+                if (_entryServo.currentAngle > _entryServo.targetAngle) _entryServo.currentAngle = _entryServo.targetAngle;
+            } else {
+                _entryServo.currentAngle -= 2; // Kapanırken yumuşak & güvenli
+                if (_entryServo.currentAngle < _entryServo.targetAngle) _entryServo.currentAngle = _entryServo.targetAngle;
+            }
+        }
+    }
 
-    // Çıkış bariyeri otomatik kapanma süresi doldu mu?
-    if (_exitBarrierOpen && (nowMs - _exitBarrierOpenedAtMs >= BARRIER_HOLD_OPEN_MS)) {
+    // 2. Çıkış Bariyeri Otomatik Kapanma & Yumuşak Sürüş
+    if (_exitServo.isOpen && (nowMs - _exitServo.openedAtMs >= BARRIER_HOLD_OPEN_MS)) {
         setExitBarrier(false, nowMs);
+    }
+    if (_exitServo.currentAngle != _exitServo.targetAngle) {
+        if (nowMs - _exitServo.lastStepMs >= _exitServo.stepIntervalMs) {
+            _exitServo.lastStepMs = nowMs;
+            if (_exitServo.currentAngle < _exitServo.targetAngle) {
+                _exitServo.currentAngle += 3;
+                if (_exitServo.currentAngle > _exitServo.targetAngle) _exitServo.currentAngle = _exitServo.targetAngle;
+            } else {
+                _exitServo.currentAngle -= 2;
+                if (_exitServo.currentAngle < _exitServo.targetAngle) _exitServo.currentAngle = _exitServo.targetAngle;
+            }
+        }
     }
 }
 

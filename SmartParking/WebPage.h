@@ -143,7 +143,11 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <button class="btn-sim" onclick="simulate('LEAVE', 3)">P3 Çıkış</button>
       <button class="btn-sim" onclick="simulate('LEAVE', 4)">P4 Çıkış</button>
     </div>
-    <button class="btn-sim-nfc" onclick="simulate('CARD', 0)">💳 Girişte NFC Kart Okut (Bariyer Aç)</button>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-top:6px;">
+      <button class="btn-sim-nfc" onclick="simulate('CARD', 0, 'A1 B2 C3 D4')">💳 Kart 1 Okut</button>
+      <button class="btn-sim-nfc" style="background:#06b6d4;" onclick="simulate('CARD', 0, 'E5 F6 07 18')">💳 Kart 2 Okut</button>
+    </div>
+    <button class="btn-sim-nfc" style="background:#e11d48; margin-top:6px;" onclick="simulate('CARD', 0, 'FF FF FF FF')">🚫 Kayıtsız Yabancı Kart Okut (Red Testi)</button>
   </div>
 
   <!-- Olay Günlüğü -->
@@ -204,7 +208,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           extraInfo = '<span>Park yeri müsait</span>';
         } else if (s.status === 1) {
           actionBtn = `<button class="btn-cancel" onclick="cancelSlot(${s.id})">İptal Et</button>`;
-          extraInfo = `<span class="countdown">⏱️ ${s.remainingSec} sn</span>`;
+          extraInfo = `<span class="countdown">⏱️ ${s.remainingSec} sn</span><div style="font-size:0.7rem; color:#fde68a;">Kart: ${s.assignedCard || 'Demo'}</div>`;
         } else if (s.status === 2) {
           extraInfo = '<span style="color:#ef4444; font-weight:bold;">Araç Park Halinde</span>';
         } else if (s.status === 3) {
@@ -270,9 +274,11 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       }
     }
 
-    async function simulate(action, slotId) {
+    async function simulate(action, slotId, uid) {
       try {
-        await fetch(`/api/simulate?action=${action}&slot=${slotId}`, { method: 'POST' });
+        let url = `/api/simulate?action=${action}&slot=${slotId}`;
+        if (uid) url += `&uid=${encodeURIComponent(uid)}`;
+        await fetch(url, { method: 'POST' });
         updateStatus();
       } catch (e) {}
     }
