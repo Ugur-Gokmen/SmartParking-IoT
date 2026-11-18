@@ -3,10 +3,20 @@
 
 // Wi-Fi Ayarları: Kendi ev/telefon ağınızı buraya yazabilirsiniz.
 // Eğer bağlanamazsa otomatik olarak "Otopark-ESP" adıyla kendi ağını açar (AP Modu).
-const char* WIFI_SSID     = "Telefon_Hotspot"; 
-const char* WIFI_PASS     = "12345678";
-const char* AP_SSID       = "Otopark-ESP";
-const char* AP_PASS       = "12345678";
+// Wi-Fi bilgileri secrets.h dosyasından gelir.
+// __has_include: "bu dosya var mı?" diye derleme sırasında kontrol eder.
+//Diğer bilgisayarda secret.h yoksa da derlenir,sadece aşağıdaki varsayılan değerleri kullanır.
+#if __has_include("secrets.h")
+  #include "secrets.h"
+#else
+  #define WIFI_SSID_VALUE "Telefon_Hotspot"
+  #define WIFI_PASS_VALUE "12345678"
+#endif
+
+const char* WIFI_SSID = WIFI_SSID_VALUE;
+const char* WIFI_PASS = WIFI_PASS_VALUE;
+const char* AP_SSID   = "Otopark-ESP";   // AP modunda NodeMCU'nun açacağı ağın adı
+const char* AP_PASS   = "12345678";      // AP ağının şifresi (en az 8 karakter olmalı)
 
 WebServerManager::WebServerManager() {
     memset(_jsonBuffer, 0, sizeof(_jsonBuffer));
@@ -158,18 +168,31 @@ void WebServerManager::_handleApiStatus() {
 }
 
 void WebServerManager::_handleApiReserve() {
+    // 1) slot parametresi gelmiş mi?
     if (!_logic || !_server.hasArg("slot")) {
         _sendJsonResponse(400, "{\"success\":false,\"message\":\"'slot' parametresi eksik!\"}");
         return;
     }
 
-    uint8_t slotId = (uint8_t)_server.arg("slot").toInt();
-    const char* cardArg = _server.hasArg("card") ? _server.arg("card").c_str() : nullptr;
-    bool success = _logic->reserveSlot(slotId, millis(), cardArg);
+    // 2) slot geçerli bir sayı mı? (toInt, "abc" gelirse 0 döndürür)
+    int slotId = _server.arg("slot").toInt();
+    if (slotId < 1 || slotId > TOTAL_SLOTS) {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Gecersiz slot numarasi!\"}");
+        return;
+    }
+
+    // 3) Kart bilgisini önce bir değişkende SAKLA.
+    //    cardStr fonksiyon bitene kadar yaşar, böylece c_str() adresi geçerli kalır.
+    String cardStr = _server.hasArg("card") ? _server.arg("card") : String("");
+    const char* cardArg = (cardStr.length() > 0) ? cardStr.c_str() : nullptr;
+
+    // 4) Asıl kararı ParkingLogic verir
+    bool success = _logic->reserveSlot((uint8_t)slotId, millis(), cardArg);
 
     if (success) {
         _sendJsonResponse(200, "{\"success\":true,\"message\":\"Rezervasyon basarili!\"}");
     } else {
+        // 409 = Conflict: istek doğru ama şu anki durumla uyuşmuyor
         _sendJsonResponse(409, "{\"success\":false,\"message\":\"Bu slot bos degil veya bu kart baska bir yerde rezerve!\"}");
     }
 }
