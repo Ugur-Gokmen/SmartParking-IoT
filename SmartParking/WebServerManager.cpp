@@ -18,6 +18,30 @@ const char* WIFI_PASS = WIFI_PASS_VALUE;
 const char* AP_SSID   = "Otopark-ESP";   // AP modunda NodeMCU'nun açacağı ağın adı
 const char* AP_PASS   = "12345678";      // AP ağının şifresi (en az 8 karakter olmalı)
 
+// ---------------------------------------------------------------------------
+// GİRDİ DOĞRULAMA YARDIMCILARI
+// "static" = bu fonksiyonlar sadece bu dosyada görünür, başka dosyayla çakışmaz.
+// ---------------------------------------------------------------------------
+
+// İsim JSON'u bozmamalı: tırnak ("), ters bölü (\) ve görünmez karakterler yasak.
+static bool isSafeName(const String& s, size_t maxLen) {
+    if (s.length() > maxLen) return false;          // State.h'deki dizi taşmasın
+    for (size_t i = 0; i < s.length(); i++) {
+        char c = s[i];
+        if (c == '"' || c == '\\' || (uint8_t)c < 32) return false;
+    }
+    return true;
+}
+
+// UID sadece onaltılık rakam (0-9, A-F) ve boşluk içerebilir. Örn: "A1 B2 C3 D4"
+static bool isValidUid(const String& s, size_t maxLen) {
+    if (s.length() == 0 || s.length() > maxLen) return false;
+    for (size_t i = 0; i < s.length(); i++) {
+        if (!isxdigit((unsigned char)s[i]) && s[i] != ' ') return false;
+    }
+    return true;
+}
+
 WebServerManager::WebServerManager() {
     memset(_jsonBuffer, 0, sizeof(_jsonBuffer));
 }
@@ -51,10 +75,11 @@ void WebServerManager::_setupWiFi() {
 
     Serial.print(F("[WIFI] "));
     Serial.print(WIFI_SSID);
-    Serial.println(F(" agina baglaniliyor (Maks 6 saniye)..."));
+        Serial.println(F(" agina baglaniliyor (Maks 15 saniye)..."));
 
     uint32_t startAttemptTime = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - startAttemptTime < 6000) {
+        // Telefon hotspot'ları bazen yavaş IP verir; 6 sn yetmedi.
+    while (WiFi.status() != WL_CONNECTED && millis() - startAttemptTime < 15000) {
         delay(250);
         Serial.print(F("."));
     }
@@ -129,6 +154,12 @@ void WebServerManager::_setupRoutes() {
     _server.on("/api/cards", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
     _server.on("/api/simulate", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
 
+    // Tarayıcı sekme simgesi için /favicon.ico ister. Simgemiz yok;
+    // 204 (No Content = "içerik yok, sorun da yok") diyerek 404 hatasını önlüyoruz.
+    _server.on("/favicon.ico", HTTP_GET, [this]() {
+        _server.send(204);
+    });
+
     // 404 Sayfası
     _server.onNotFound([this]() {
         if (_server.method() == HTTP_OPTIONS) {
@@ -197,15 +228,21 @@ void WebServerManager::_handleApiReserve() {
     }
 }
 
+
 void WebServerManager::_handleApiCancel() {
     if (!_logic || !_server.hasArg("slot")) {
         _sendJsonResponse(400, "{\"success\":false,\"message\":\"'slot' parametresi eksik!\"}");
         return;
     }
 
-    uint8_t slotId = (uint8_t)_server.arg("slot").toInt();
-    bool success = _logic->cancelReservation(slotId, millis());
+    // Rezervasyondaki ile aynı kontrol: 1..4 dışındaki her şey geçersiz
+    int slotId = _server.arg("slot").toInt();
+    if (slotId < 1 || slotId > TOTAL_SLOTS) {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Gecersiz slot numarasi!\"}");
+        return;
+    }
 
+    bool success = _logic->cancelReservation((uint8_t)slotId, millis());
     if (success) {
         _sendJsonResponse(200, "{\"success\":true,\"message\":\"Rezervasyon iptal edildi.\"}");
     } else {
@@ -239,14 +276,30 @@ void WebServerManager::_handleApiCardsPost() {
         return;
     }
 
+    // Gelen veriyi temizle
     String uid = _server.arg("uid");
-    String name = _server.hasArg("name") ? _server.arg("name") : "";
+    uid.trim();          // baştaki ve sondaki boşlukları sil
+    uid.toUpperCase();   // "a1 b2" ile "A1 B2" aynı kart sayılsın
 
+    String name = _server.hasArg("name") ? _server.arg("name") : String("");
+    name.trim();
+
+    // sizeof(RegisteredCard::uid) - 1: State.h'deki dizinin boyu eksi 1 (sondaki '\0' için)
+    if (!isValidUid(uid, sizeof(RegisteredCard::uid) - 1)) {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Gecersiz UID! Ornek: A1 B2 C3 D4\"}");
+        return;
+    }
+    if (!isSafeName(name, sizeof(RegisteredCard::ownerName) - 1)) {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Isim en fazla 23 karakter olmali, tirnak ve ters bolu iceremez.\"}");
+        return;
+    }
+
+    // Kontrollerden geçtiyse kaydetme işini Uğur'un ParkingLogic'i yapar
     bool success = _logic->registerCard(uid.c_str(), name.length() > 0 ? name.c_str() : nullptr);
     if (success) {
         _sendJsonResponse(200, "{\"success\":true,\"message\":\"Kart basariyla kaydedildi.\"}");
     } else {
-        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Kart kaydedilemedi (Limit asildi veya gecersiz UID).\"}");
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Kart kaydedilemedi (8 kart limiti dolu).\"}");
     }
 }
 
