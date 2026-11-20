@@ -257,13 +257,27 @@ void WebServerManager::_handleApiCancel() {
 }
 
 void WebServerManager::_handleApiConfig() {
-    if (!_logic) return;
+    if (!_logic || !_state) {
+        _sendJsonResponse(500, "{\"success\":false,\"message\":\"Sistem hazir degil\"}");
+        return;
+    }
 
-    uint32_t timeout = _server.hasArg("timeout") ? (uint32_t)_server.arg("timeout").toInt() : 20;
-    bool demoMode = _server.hasArg("demo") ? (_server.arg("demo").toInt() == 1) : true;
+    // Gönderilmeyen ayar mevcut değerinde kalır.
+    long timeout = _server.hasArg("timeout")
+                   ? _server.arg("timeout").toInt()
+                   : (long)_state->config.timeoutSeconds;
+    bool demoMode = _server.hasArg("demo")
+                   ? (_server.arg("demo").toInt() == 1)
+                   : _state->config.demoMode;
 
-    _logic->updateConfig(timeout, demoMode);
-    _sendJsonResponse(200, "{\"success\":true,\"message\":\"Ayarlar guncellendi.\"}");
+    // Mantıklı aralık: 5 saniye ile 1 saat arası
+    if (timeout < 5 || timeout > 3600) {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Sure 5 ile 3600 saniye arasinda olmali!\"}");
+        return;
+    }
+
+    _logic->updateConfig((uint32_t)timeout, demoMode);
+    _sendJsonResponse(200, "{\"success\":true,\"message\":\"Ayarlar kaydedildi.\"}");
 }
 
 void WebServerManager::_handleApiCardsGet() {

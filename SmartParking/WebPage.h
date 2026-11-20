@@ -108,6 +108,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .log-item { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #334155; }
     .log-item:last-child { border-bottom: none; }
     .log-type { font-weight: bold; margin-right: 6px; }
+        /* --- Ayarlar paneli --- */
+    .settings-panel { background: var(--card-bg); border-radius: 12px; padding: 12px; margin-bottom: 20px; }
+    .setting-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem; margin-bottom: 10px; }
+    .preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+    .btn-preset { background: #334155; color: white; }
+    .custom-row { display: flex; gap: 6px; }
+    .custom-row input { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: var(--text); font-size: 0.85rem; }
+    .btn-save { background: var(--green); color: black; }
+    .form-msg { font-size: 0.75rem; margin-top: 6px; min-height: 1em; }
   </style>
 </head>
 <body>
@@ -148,6 +157,24 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <button class="btn-sim-nfc" style="background:#06b6d4;" onclick="simulate('CARD', 0, 'E5 F6 07 18')">💳 Kart 2 Okut</button>
     </div>
     <button class="btn-sim-nfc" style="background:#e11d48; margin-top:6px;" onclick="simulate('CARD', 0, 'FF FF FF FF')">🚫 Kayıtsız Yabancı Kart Okut (Red Testi)</button>
+  </div>
+
+  <!-- Ayarlar -->
+  <div class="section-title">⚙️ Ayarlar</div>
+  <div class="settings-panel">
+    <div class="setting-row">
+      <span>Rezervasyon süresi</span>
+      <span id="currentTimeout" class="badge">-</span>
+    </div>
+    <div class="preset-grid">
+      <button class="btn-preset" onclick="saveConfig(20, 1)">Demo · 20 sn</button>
+      <button class="btn-preset" onclick="saveConfig(900, 0)">Gerçek · 15 dk</button>
+    </div>
+    <div class="custom-row">
+      <input id="timeoutInput" type="number" min="5" max="3600" placeholder="Özel süre (saniye)">
+      <button class="btn-save" onclick="saveCustomTimeout()">Kaydet</button>
+    </div>
+    <div id="configMsg" class="form-msg"></div>
   </div>
 
   <!-- Olay Günlüğü -->
@@ -203,6 +230,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 
         // Logları çiz
         renderLogs(data.logs);
+        renderConfig(data);
 
       } catch (err) {
         document.getElementById('connectionStatus').innerText = 'Bağlantı Kesildi!';
@@ -267,6 +295,41 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         `;
       });
       container.innerHTML = html;
+    }
+
+    // /api/status'tan gelen süreyi etikete yazar: "Demo · 20 sn" veya "Gerçek · 15 dk"
+    function renderConfig(data) {
+      const sec = data.timeoutSec;
+      const text = sec >= 60 ? `${Math.round(sec / 60)} dk` : `${sec} sn`;
+      document.getElementById('currentTimeout').innerText =
+        (data.demoMode ? 'Demo · ' : 'Gerçek · ') + text;
+    }
+
+    // Ayarı ESP'ye gönderir ve sonucu kutunun altına yazar
+    async function saveConfig(timeout, demo) {
+      const msg = document.getElementById('configMsg');
+      try {
+        const res = await fetch(`/api/config?timeout=${timeout}&demo=${demo}`, { method: 'POST' });
+        const data = await res.json();
+        msg.style.color = data.success ? 'var(--green)' : 'var(--red)';
+        msg.innerText = data.message;
+        updateStatus();   // etiket hemen güncellensin
+      } catch (e) {
+        msg.style.color = 'var(--red)';
+        msg.innerText = 'Cihaza ulaşılamadı.';
+      }
+    }
+
+    // Özel süre kutusundaki sayıyı kontrol eder, sonra kaydeder
+    function saveCustomTimeout() {
+      const v = parseInt(document.getElementById('timeoutInput').value, 10);
+      const msg = document.getElementById('configMsg');
+      if (isNaN(v) || v < 5 || v > 3600) {          // boş veya aralık dışı
+        msg.style.color = 'var(--red)';
+        msg.innerText = '5 ile 3600 arasında bir sayı girin.';
+        return;                                     // sunucuya hiç gitme
+      }
+      saveConfig(v, v <= 60 ? 1 : 0);               // 1 dk ve altı demo sayılsın
     }
 
     async function reserveSlot(id) {
