@@ -159,6 +159,23 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   <script>
     let isFetching = false;
 
+        let deviceInfo = '';   // /api/info'dan gelen özet yazı burada tutulur
+
+    // Cihaz bilgisini çeker ve "NodeMCU · Wi-Fi: Sude123 · -55 dBm" gibi bir yazı hazırlar
+    async function loadInfo() {
+      try {
+        const res = await fetch('/api/info');
+        const i = await res.json();
+        if (i.mode === 'AP') {
+          deviceInfo = `${i.board} · AP modu (${i.ssid})`;
+        } else {
+          deviceInfo = `${i.board} · Wi-Fi: ${i.ssid} · ${i.rssi} dBm`;
+        }
+      } catch (e) {
+        deviceInfo = '';   // hata olursa sessizce geç, ana panel çalışmaya devam etsin
+      }
+    }
+
     async function updateStatus() {
       if (isFetching) return;
       isFetching = true;
@@ -167,7 +184,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         if (!res.ok) throw new Error('API Hatası');
         const data = await res.json();
         
-        document.getElementById('connectionStatus').innerText = 'Canlı Bağlantı (ESP32/AP)';
+        document.getElementById('connectionStatus').innerText = 'Canlı · ' + (deviceInfo || 'bağlı');
         document.getElementById('connectionStatus').style.color = '#10b981';
 
         // Boş slot sayısı
@@ -284,6 +301,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     }
 
     // İlk yükleme ve periyodik sorgulama (1.5 sn)
+    loadInfo();                          // sayfa açılınca cihaz bilgisini al
+    setInterval(loadInfo, 10000);        // sinyal gücü değişir, 10 sn'de bir tazele
     updateStatus();
     setInterval(updateStatus, 1500);
   </script>

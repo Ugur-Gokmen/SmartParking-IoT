@@ -154,6 +154,12 @@ void WebServerManager::_setupRoutes() {
     _server.on("/api/cards", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
     _server.on("/api/simulate", HTTP_OPTIONS, [this]() { _handleCorsPreflight(); });
 
+
+    // 9. Cihaz / bağlantı bilgisi API'si
+    _server.on("/api/info", HTTP_GET, [this]() {
+        _handleApiInfo();
+    });
+    
     // Tarayıcı sekme simgesi için /favicon.ico ister. Simgemiz yok;
     // 204 (No Content = "içerik yok, sorun da yok") diyerek 404 hatasını önlüyoruz.
     _server.on("/favicon.ico", HTTP_GET, [this]() {
@@ -322,4 +328,34 @@ void WebServerManager::_handleApiSimulate() {
     }
 
     _sendJsonResponse(200, "{\"success\":true}");
+}
+
+void WebServerManager::_handleApiInfo() {
+    // Hangi kart için derlendiğimizi derleme anında öğreniyoruz
+#if defined(ESP32)
+    const char* board = "ESP32";
+#else
+    const char* board = "NodeMCU";
+#endif
+
+    // AP modundaysak ağın adı bizim açtığımız ağ, değilsek bağlandığımız ağ
+    String ssid = _isApMode ? String(AP_SSID) : WiFi.SSID();
+    String ip   = getIpAddress();
+
+    // RSSI = sinyal gücü (dBm). -50 çok iyi, -70 orta, -85 zayıf. AP modunda anlamsız.
+    int rssi = _isApMode ? 0 : WiFi.RSSI();
+
+    char buf[256];   // küçük sabit tampon (String birleştirmekten daha güvenli)
+    snprintf(buf, sizeof(buf),
+        "{\"board\":\"%s\",\"mode\":\"%s\",\"ssid\":\"%s\",\"ip\":\"%s\","
+        "\"rssi\":%d,\"uptimeSec\":%lu,\"freeHeap\":%u}",
+        board,
+        _isApMode ? "AP" : "STA",          // STA = bir ağa istemci olarak bağlı
+        ssid.c_str(),
+        ip.c_str(),
+        rssi,
+        (unsigned long)(millis() / 1000),   // açık kalma süresi (saniye)
+        (unsigned)ESP.getFreeHeap());       // boş RAM (bayt)
+
+    _sendJsonResponse(200, buf);
 }
