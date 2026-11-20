@@ -28,7 +28,7 @@ static bool isSafeName(const String& s, size_t maxLen) {
     if (s.length() > maxLen) return false;          // State.h'deki dizi taşmasın
     for (size_t i = 0; i < s.length(); i++) {
         char c = s[i];
-        if (c == '"' || c == '\\' || (uint8_t)c < 32) return false;
+        if (c == '"' || c == '\\' || c == '<' || c == '>' || (uint8_t)c < 32) return false;
     }
     return true;
 }
@@ -310,7 +310,7 @@ void WebServerManager::_handleApiCardsPost() {
         return;
     }
     if (!isSafeName(name, sizeof(RegisteredCard::ownerName) - 1)) {
-        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Isim en fazla 23 karakter olmali, tirnak ve ters bolu iceremez.\"}");
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Isim en fazla 23 karakter olmali; tirnak, ters bolu, < ve > iceremez.\"}");
         return;
     }
 

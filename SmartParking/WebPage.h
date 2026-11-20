@@ -108,6 +108,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .log-item { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #334155; }
     .log-item:last-child { border-bottom: none; }
     .log-type { font-weight: bold; margin-right: 6px; }
+
         /* --- Ayarlar paneli --- */
     .settings-panel { background: var(--card-bg); border-radius: 12px; padding: 12px; margin-bottom: 20px; }
     .setting-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem; margin-bottom: 10px; }
@@ -117,6 +118,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .custom-row input { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: var(--text); font-size: 0.85rem; }
     .btn-save { background: var(--green); color: black; }
     .form-msg { font-size: 0.75rem; margin-top: 6px; min-height: 1em; }
+
+    /* --- Kart listesi --- */
+    .settings-divider { border: none; border-top: 1px solid #334155; margin: 14px 0; }
+    .card-list { margin-bottom: 8px; font-size: 0.8rem; }
+    .card-item { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #334155; }
+    .card-item:last-child { border-bottom: none; }
+    .card-uid { font-family: monospace; color: #c4b5fd; }
+    .custom-row input { min-width: 0; }
+
   </style>
 </head>
 <body>
@@ -175,6 +185,18 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <button class="btn-save" onclick="saveCustomTimeout()">Kaydet</button>
     </div>
     <div id="configMsg" class="form-msg"></div>
+        <hr class="settings-divider">
+    <div class="setting-row">
+      <span>Kayıtlı kartlar</span>
+      <span id="cardCount" class="badge">0 / 8</span>
+    </div>
+    <div id="cardList" class="card-list"></div>
+    <div class="custom-row">
+      <input id="cardUidInput" type="text" maxlength="15" placeholder="UID (ör. A1 B2 C3 D4)">
+      <input id="cardNameInput" type="text" maxlength="23" placeholder="Sahip adı">
+      <button class="btn-save" onclick="addCard()">Ekle</button>
+    </div>
+    <div id="cardMsg" class="form-msg"></div>
   </div>
 
   <!-- Olay Günlüğü -->
@@ -332,6 +354,73 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       saveConfig(v, v <= 60 ? 1 : 0);               // 1 dk ve altı demo sayılsın
     }
 
+    // HTML'e yazmadan önce özel karakterleri zararsız hâle getirir (XSS koruması)
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    // Kart listesini /api/cards'tan çekip ekrana çizer
+    async function loadCards() {
+      try {
+        const res = await fetch('/api/cards');
+        const data = await res.json();
+        document.getElementById('cardCount').innerText = `${data.count} / 8`;
+
+        const list = document.getElementById('cardList');
+        if (data.count === 0) {
+          list.innerHTML = '<div style="color:var(--text-muted)">Kayıtlı kart yok.</div>';
+          return;
+        }
+
+        let html = '';
+        data.cards.forEach(c => {
+          // assignedSlot 0 ise kart hiçbir rezervasyona bağlı değil
+          const slotText = c.assignedSlot > 0 ? `Slot ${c.assignedSlot}` : 'Boşta';
+          html += `
+            <div class="card-item">
+              <span><span class="card-uid">${escapeHtml(c.uid)}</span> · ${escapeHtml(c.owner)}</span>
+              <span style="color:var(--text-muted)">${slotText}</span>
+            </div>`;
+        });
+        list.innerHTML = html;
+      } catch (e) {
+        // ulaşılamazsa eski liste ekranda kalsın
+      }
+    }
+
+    // Formdaki kartı kontrol edip ESP'ye kaydeder
+    async function addCard() {
+      const uid  = document.getElementById('cardUidInput').value.trim().toUpperCase();
+      const name = document.getElementById('cardNameInput').value.trim();
+      const msg  = document.getElementById('cardMsg');
+
+      // Düzenli ifade (regex): sadece 0-9, A-F ve boşluk, 1 ile 15 karakter arası
+      if (!/^[0-9A-F ]{1,15}$/.test(uid)) {
+        msg.style.color = 'var(--red)';
+        msg.innerText = 'UID sadece 0-9, A-F ve boşluk içerebilir.';
+        return;
+      }
+
+      try {
+        // encodeURIComponent: boşluk, Türkçe harf gibi karakterleri adrese uygun hâle getirir
+        const url = `/api/cards?uid=${encodeURIComponent(uid)}&name=${encodeURIComponent(name)}`;
+        const res = await fetch(url, { method: 'POST' });
+        const data = await res.json();
+        msg.style.color = data.success ? 'var(--green)' : 'var(--red)';
+        msg.innerText = data.message;
+        if (data.success) {   // başarılıysa formu temizle ve listeyi yenile
+          document.getElementById('cardUidInput').value = '';
+          document.getElementById('cardNameInput').value = '';
+          loadCards();
+        }
+      } catch (e) {
+        msg.style.color = 'var(--red)';
+        msg.innerText = 'Cihaza ulaşılamadı.';
+      }
+    }
+
     async function reserveSlot(id) {
       try {
         const res = await fetch(`/api/reserve?slot=${id}`, { method: 'POST' });
@@ -366,6 +455,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     // İlk yükleme ve periyodik sorgulama (1.5 sn)
     loadInfo();                          // sayfa açılınca cihaz bilgisini al
     setInterval(loadInfo, 10000);        // sinyal gücü değişir, 10 sn'de bir tazele
+    loadCards();                       // sayfa açılınca kartları getir
+    setInterval(loadCards, 5000);      // rezervasyonla "Slot X" bilgisi değişir, 5 sn'de bir tazele
     updateStatus();
     setInterval(updateStatus, 1500);
   </script>
