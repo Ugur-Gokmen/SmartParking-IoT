@@ -59,8 +59,9 @@ void WebServerManager::init(GlobalParkingState* state, ParkingLogic* logic, Hard
 }
 
 void WebServerManager::update() {
-    _server.handleClient();   // gelen web isteklerini cevapla
-    _checkWiFi(millis());     // Wi-Fi'ın durumunu kontrol et
+    if (_dnsRunning) _dns.processNextRequest();   // gelen DNS sorularını cevapla
+    _server.handleClient();
+    _checkWiFi(millis());
 }
 
 String WebServerManager::getIpAddress() const {
@@ -77,7 +78,7 @@ void WebServerManager::_setupWiFi() {
 
     Serial.print(F("[WIFI] "));
     Serial.print(WIFI_SSID);
-        Serial.println(F(" agina baglaniliyor (Maks 15 saniye)..."));
+    Serial.println(F(" agina baglaniliyor (Maks 15 saniye)..."));
 
     uint32_t startAttemptTime = millis();
         // Telefon hotspot'ları bazen yavaş IP verir; 6 sn yetmedi.
@@ -99,6 +100,7 @@ void WebServerManager::_setupWiFi() {
         WiFi.setAutoReconnect(false);  // sürekli aramayı kapat
         WiFi.disconnect();             // devam eden aramayı durdur, anten AP'ye odaklansın
         WiFi.softAP(AP_SSID, AP_PASS);
+        _startCaptivePortal();
         _lostSinceMs = millis();
         _lastReconnectMs = millis();
 
@@ -173,13 +175,19 @@ void WebServerManager::_setupRoutes() {
         _server.send(204);
     });
 
-    // 404 Sayfası
+        // Bilinmeyen adresler
     _server.onNotFound([this]() {
         if (_server.method() == HTTP_OPTIONS) {
             _handleCorsPreflight();
-        } else {
-            _server.send(404, "text/plain", "404: Sayfa Bulunamadi");
+            return;
         }
+        // AP modunda: bilinmeyen her adresi panele yönlendir (captive portal'ı tetikler)
+        if (_isApMode) {
+            _server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
+            _server.send(302, "text/plain", "");   // 302 = "başka yere taşındı, oraya git"
+            return;
+        }
+        _server.send(404, "text/plain", "404: Sayfa Bulunamadi");
     });
 }
 
@@ -369,14 +377,15 @@ void WebServerManager::_handleApiInfo() {
     char buf[256];   // küçük sabit tampon (String birleştirmekten daha güvenli)
     snprintf(buf, sizeof(buf),
         "{\"board\":\"%s\",\"mode\":\"%s\",\"ssid\":\"%s\",\"ip\":\"%s\","
-        "\"rssi\":%d,\"uptimeSec\":%lu,\"freeHeap\":%u}",
+        "\"rssi\":%d,\"uptimeSec\":%lu,\"freeHeap\":%u,\"apPass\":\"%s\"}",
         board,
         _isApMode ? "AP" : "STA",          // STA = bir ağa istemci olarak bağlı
         ssid.c_str(),
         ip.c_str(),
         rssi,
         (unsigned long)(millis() / 1000),   // açık kalma süresi (saniye)
-        (unsigned)ESP.getFreeHeap());       // boş RAM (bayt)
+        (unsigned)ESP.getFreeHeap(),        // boş RAM (bayt)
+        _isApMode ? AP_PASS : "");          // AP şifresi (sadece AP modunda)
 
     _sendJsonResponse(200, buf);
 }
@@ -401,6 +410,7 @@ void WebServerManager::_checkWiFi(uint32_t nowMs) {
 
         if (_isApMode) {           //AP'ye artık gerek yok, kapat
             _isApMode = false;
+            _stopCaptivePortal();
             WiFi.softAPdisconnect(true);
             WiFi.mode(WIFI_STA);
             Serial.println(F("[WIFI] AP kapatildi, normal moda donuldu."));
@@ -422,6 +432,7 @@ void WebServerManager::_checkWiFi(uint32_t nowMs) {
         WiFi.setAutoReconnect(false);  // sürekli aramayı kapat
         WiFi.disconnect();             // anten AP'ye odaklansın
         WiFi.softAP(AP_SSID, AP_PASS);
+        _startCaptivePortal();
         Serial.print(F("[WIFI] AP modu acildi: "));
         Serial.print(AP_SSID);
         Serial.print(F("  Adres: http://"));
@@ -440,5 +451,19 @@ void WebServerManager::_checkWiFi(uint32_t nowMs) {
             _tryingStaInAp = false;
             WiFi.disconnect();   // bulamadık, aramayı durdur, AP rahatlasın
         }
+    }
+}
+
+void WebServerManager::_startCaptivePortal() {
+    // Port 53 = DNS. "*" = hangi alan adı sorulursa sorulsun, cevap bizim IP'miz olur.
+    _dns.start(53, "*", WiFi.softAPIP());
+    _dnsRunning = true;
+    Serial.println(F("[WIFI] Captive portal aktif: baglanan telefonda panel otomatik acilacak."));
+}
+
+void WebServerManager::_stopCaptivePortal() {
+    if (_dnsRunning) {
+        _dns.stop();
+        _dnsRunning = false;
     }
 }

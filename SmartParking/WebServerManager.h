@@ -5,6 +5,7 @@
 #include "ParkingLogic.h"
 #include "HardwareManager.h"
 
+#include <DNSServer.h>   // captive portal için mini DNS sunucusu (iki kartta da hazır gelir)
 #if defined(ESP8266)
     #include <ESP8266WiFi.h>
     #include <ESP8266WebServer.h>
@@ -40,6 +41,8 @@ private:
     HardwareManager*    _hw{nullptr};
     HttpServer          _server{80};
     bool                _isApMode{false};
+    DNSServer _dns;                 // AP modunda tüm alan adlarını bize yönlendirir
+    bool      _dnsRunning{false};
 
     // Wi-Fi takip zamanlayıcıları
     uint32_t _lastWifiCheckMs{0};   // son kontrol anı
@@ -53,6 +56,8 @@ private:
     void _setupWiFi();
     void _setupRoutes();
     void _checkWiFi(uint32_t nowMs);   // her döngüde bağlantıyı denetler
+    void _startCaptivePortal();
+    void _stopCaptivePortal();
 
     // API Uç Noktaları
     void _handleRoot();

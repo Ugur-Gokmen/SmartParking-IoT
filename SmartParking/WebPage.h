@@ -127,9 +127,16 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .card-uid { font-family: monospace; color: #c4b5fd; }
     .custom-row input { min-width: 0; }
 
+    /* --- AP bağlantı bilgisi kutusu --- */
+    .connect-box { display: none; background: var(--card-bg); border: 1px dashed var(--blue); border-radius: 12px; padding: 10px 12px; margin-bottom: 16px; font-size: 0.8rem; line-height: 1.7; color: var(--text-muted); }
+    .connect-box b { color: var(--text); }
+
   </style>
 </head>
 <body>
+
+  <!-- AP modunda görünen bağlantı talimatı -->
+  <div id="connectBox" class="connect-box"></div>
 
   <div id="alertBanner" class="alert-banner">
     ⚠️ DIKKAT: YANLIS PARK ALGILANDI! (BUZZER AKTIF)
@@ -220,6 +227,19 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         } else {
           deviceInfo = `${i.board} · Wi-Fi: ${i.ssid} · ${i.rssi} dBm`;
         }
+
+        // AP modundaysak başkalarının bağlanabilmesi için talimatı göster
+        const box = document.getElementById('connectBox');
+        if (i.mode === 'AP') {
+          box.style.display = 'block';
+          box.innerHTML =
+            `📶 <b>Başka bir telefondan bağlanmak için:</b><br>` +
+            `1) Wi-Fi ağı: <b>${escapeHtml(i.ssid)}</b> · Şifre: <b>${escapeHtml(i.apPass)}</b><br>` +
+            `2) Panel kendiliğinden açılmazsa tarayıcıya yaz: <b>http://${escapeHtml(i.ip)}</b>`;
+        } else {
+          box.style.display = 'none';   // normal modda gizle
+        }
+
       } catch (e) {
         deviceInfo = '';   // hata olursa sessizce geç, ana panel çalışmaya devam etsin
       }
@@ -254,9 +274,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         renderLogs(data.logs);
         renderConfig(data);
 
-      } catch (err) {
-        document.getElementById('connectionStatus').innerText = 'Bağlantı Kesildi!';
+        } catch (err) {
+        document.getElementById('connectionStatus').innerText =
+          'Bağlantı Kesildi! (Cihaz başka bir ağa geçmiş olabilir)';
         document.getElementById('connectionStatus').style.color = '#ef4444';
+        // Eski ağ bilgisi artık geçersiz olabilir, gizle
+        document.getElementById('connectBox').style.display = 'none';
+
       } finally {
         isFetching = false;
       }
