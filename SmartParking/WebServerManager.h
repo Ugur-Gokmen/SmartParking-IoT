@@ -41,11 +41,18 @@ private:
     HttpServer          _server{80};
     bool                _isApMode{false};
 
+    // Wi-Fi takip zamanlayıcıları
+    uint32_t _lastWifiCheckMs{0};   // son kontrol anı
+    uint32_t _lostSinceMs{0};       // bağlantı ne zamandan beri yok (0 = bağlı)
+    uint32_t _lastReconnectMs{0};   // son yeniden deneme anı
+    bool     _tryingStaInAp{false};  // AP modundayken şu an hotspot'u deniyor muyuz?
+
     // Statik JSON tamponu (Heap parçalanmasını önler)
     char _jsonBuffer[1536];
 
     void _setupWiFi();
     void _setupRoutes();
+    void _checkWiFi(uint32_t nowMs);   // her döngüde bağlantıyı denetler
 
     // API Uç Noktaları
     void _handleRoot();

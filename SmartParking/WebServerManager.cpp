@@ -59,7 +59,8 @@ void WebServerManager::init(GlobalParkingState* state, ParkingLogic* logic, Hard
 }
 
 void WebServerManager::update() {
-    _server.handleClient();
+    _server.handleClient();   // gelen web isteklerini cevapla
+    _checkWiFi(millis());     // Wi-Fi'ın durumunu kontrol et
 }
 
 String WebServerManager::getIpAddress() const {
@@ -71,6 +72,7 @@ String WebServerManager::getIpAddress() const {
 
 void WebServerManager::_setupWiFi() {
     WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);   // bağlantı koparsa çip kendisi tekrar dener
     WiFi.begin(WIFI_SSID, WIFI_PASS);
 
     Serial.print(F("[WIFI] "));
@@ -90,10 +92,15 @@ void WebServerManager::_setupWiFi() {
         Serial.print(F("[WIFI] Baglandi! Cihaz IP Adresi: "));
         Serial.println(WiFi.localIP());
     } else {
-        // Wi-Fi bulunamadı -> Hemen AP modunu devreye sok (Sunum / Sınıf Güvencesi!)
+
+        // Wi-Fi bulunamadı. Hemen AP modu devreye girer.
         _isApMode = true;
-        WiFi.mode(WIFI_AP);
+        WiFi.mode(WIFI_AP_STA);
+        WiFi.setAutoReconnect(false);  // sürekli aramayı kapat
+        WiFi.disconnect();             // devam eden aramayı durdur, anten AP'ye odaklansın
         WiFi.softAP(AP_SSID, AP_PASS);
+        _lostSinceMs = millis();
+        _lastReconnectMs = millis();
 
         Serial.println(F("[WIFI] Harici ag bulunamadi! AP Moduna gecildi."));
         Serial.print(F(">> Wi-Fi Adi (SSID): "));
@@ -372,4 +379,66 @@ void WebServerManager::_handleApiInfo() {
         (unsigned)ESP.getFreeHeap());       // boş RAM (bayt)
 
     _sendJsonResponse(200, buf);
+}
+
+void WebServerManager::_checkWiFi(uint32_t nowMs) {
+    // Her döngüde değil, 2 saniyede bir bakmak yeterli
+    if (nowMs - _lastWifiCheckMs < 2000) return;
+    _lastWifiCheckMs = nowMs;
+
+    bool connected = (WiFi.status() == WL_CONNECTED);
+
+    //Bağlı Olma Durumu
+    if (connected) {
+        if (_lostSinceMs != 0) {   // az önce bağlantı kopuktu,geri geldi.
+        _tryingStaInAp = false;
+        WiFi.setAutoReconnect(true);   // normal modda otomatik yeniden bağlanma açık kalsın
+        Serial.print(F("[WIFI] Ag tekrar bulundu! IP: "));
+        Serial.println(WiFi.localIP());
+        if (_state) _state->logs.add(EventType::INFO, 0, "Wi-Fi baglantisi geri geldi", nowMs);
+        }
+        _lostSinceMs = 0;
+
+        if (_isApMode) {           //AP'ye artık gerek yok, kapat
+            _isApMode = false;
+            WiFi.softAPdisconnect(true);
+            WiFi.mode(WIFI_STA);
+            Serial.println(F("[WIFI] AP kapatildi, normal moda donuldu."));
+        }
+        return;
+    }
+
+    //Bağlı Olmama Durumu
+    if (_lostSinceMs == 0) {   //kopma ilk kez fark edildi
+        _lostSinceMs = nowMs;
+        Serial.println(F("[WIFI] Baglanti koptu, yeniden deneniyor..."));
+        if (_state) _state->logs.add(EventType::INFO, 0, "Wi-Fi baglantisi koptu", nowMs);
+    }
+
+    // 15 sn geçti ve hâlâ yoksa kendi ağımızı açalım
+    if (!_isApMode && nowMs - _lostSinceMs > 15000) {
+        _isApMode = true;
+        WiFi.mode(WIFI_AP_STA);
+        WiFi.setAutoReconnect(false);  // sürekli aramayı kapat
+        WiFi.disconnect();             // anten AP'ye odaklansın
+        WiFi.softAP(AP_SSID, AP_PASS);
+        Serial.print(F("[WIFI] AP modu acildi: "));
+        Serial.print(AP_SSID);
+        Serial.print(F("  Adres: http://"));
+        Serial.println(WiFi.softAPIP());
+        if (_state) _state->logs.add(EventType::INFO, 0, "AP modu acildi (Otopark-ESP)", nowMs);
+    }
+
+    // AP modundayken: dakikada bir, en fazla 10 saniye hotspot'u dene, sonra sus
+    if (_isApMode) {
+        if (!_tryingStaInAp && nowMs - _lastReconnectMs > 60000) {
+            _tryingStaInAp = true;
+            _lastReconnectMs = nowMs;
+            Serial.println(F("[WIFI] Hotspot tekrar deneniyor (10 sn)..."));
+            WiFi.begin(WIFI_SSID, WIFI_PASS);
+        } else if (_tryingStaInAp && nowMs - _lastReconnectMs > 10000) {
+            _tryingStaInAp = false;
+            WiFi.disconnect();   // bulamadık, aramayı durdur, AP rahatlasın
+        }
+    }
 }
