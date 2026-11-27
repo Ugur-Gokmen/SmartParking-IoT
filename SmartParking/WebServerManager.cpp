@@ -176,6 +176,7 @@ void WebServerManager::_setupRoutes() {
     _server.on("/api/info", HTTP_GET, [this]() {
         _handleApiInfo();
     });
+
     
     // Tarayıcı sekme simgesi için /favicon.ico ister. Simgemiz yok;
     // 204 (No Content = "içerik yok, sorun da yok") diyerek 404 hatasını önlüyoruz.
@@ -355,6 +356,11 @@ void WebServerManager::_handleApiCardsDelete() {
     String uid = _server.arg("uid");
     uid.trim();
     uid.toUpperCase();
+
+    if (!isValidUid(uid, sizeof(RegisteredCard::uid) - 1)) {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Gecersiz UID!\"}");
+        return;
+    }
 
     bool success = _logic->removeCard(uid.c_str());
     if (success) {

@@ -131,6 +131,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .connect-box { display: none; background: var(--card-bg); border: 1px dashed var(--blue); border-radius: 12px; padding: 10px 12px; margin-bottom: 16px; font-size: 0.8rem; line-height: 1.7; color: var(--text-muted); }
     .connect-box b { color: var(--text); }
 
+    .btn-del { background: transparent; color: var(--red); border: 1px solid var(--red); padding: 2px 8px; font-size: 0.7rem; margin-left: 8px; }
+
   </style>
 </head>
 <body>
@@ -402,10 +404,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         data.cards.forEach(c => {
           // assignedSlot 0 ise kart hiçbir rezervasyona bağlı değil
           const slotText = c.assignedSlot > 0 ? `Slot ${c.assignedSlot}` : 'Boşta';
-          html += `
+                    html += `
             <div class="card-item">
               <span><span class="card-uid">${escapeHtml(c.uid)}</span> · ${escapeHtml(c.owner)}</span>
-              <span style="color:var(--text-muted)">${slotText}</span>
+              <span>
+                <span style="color:var(--text-muted)">${slotText}</span>
+                <button class="btn-del" onclick="deleteCard('${escapeHtml(c.uid)}')">Sil</button>
+              </span>
             </div>`;
         });
         list.innerHTML = html;
@@ -439,6 +444,23 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           document.getElementById('cardNameInput').value = '';
           loadCards();
         }
+      } catch (e) {
+        msg.style.color = 'var(--red)';
+        msg.innerText = 'Cihaza ulaşılamadı.';
+      }
+    }
+
+        // Kartı silmeden önce onay ister, sonra ESP'ye silme isteği gönderir
+    async function deleteCard(uid) {
+      if (!confirm(`${uid} kartı silinsin mi?`)) return;   // "İptal"e basılırsa dur
+
+      const msg = document.getElementById('cardMsg');
+      try {
+        const res = await fetch(`/api/cards/delete?uid=${encodeURIComponent(uid)}`, { method: 'POST' });
+        const data = await res.json();
+        msg.style.color = data.success ? 'var(--green)' : 'var(--red)';
+        msg.innerText = data.message;
+        loadCards();   // listeyi yenile
       } catch (e) {
         msg.style.color = 'var(--red)';
         msg.innerText = 'Cihaza ulaşılamadı.';
