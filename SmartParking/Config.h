@@ -24,9 +24,14 @@
 #define SIMULATION_MODE 1
 
 // Donanım Sürücüleri Etkinleştirme Bayrakları
-// Arduino IDE'ye Adafruit SSD1306 ve MFRC522 kütüphaneleri kurulduğunda 1 yapılır
-#define ENABLE_OLED_DISPLAY 1
-#define ENABLE_RC522_RFID   1
+// ESP32'de gerçek OLED ve RC522 aktif; NodeMCU'da pin kısıtlaması nedeniyle simülasyon modunda çalışır
+#if defined(ESP32)
+    #define ENABLE_OLED_DISPLAY 1
+    #define ENABLE_RC522_RFID   1
+#else
+    #define ENABLE_OLED_DISPLAY 0
+    #define ENABLE_RC522_RFID   0
+#endif
 
 // OLED Ekran Parametreleri (0.96" I2C 128x64)
 constexpr uint8_t  OLED_SCREEN_WIDTH  = 128;

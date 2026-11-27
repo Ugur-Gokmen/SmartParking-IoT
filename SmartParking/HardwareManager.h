@@ -59,6 +59,9 @@ public:
 
     // 0.96" OLED Ekran Arayüzü (Detaylı grafiksel durum ekranı)
     void updateDisplay(uint8_t freeSlots, bool wrongParkAlert, const SlotData* slots = nullptr, bool isApMode = true, const char* customMessage = nullptr);
+    void updateDisplay(uint8_t freeSlots, bool wrongParkAlert, const char* customMessage) {
+        updateDisplay(freeSlots, wrongParkAlert, nullptr, true, customMessage);
+    }
 
     // RC522 Donanımsal veya Simüle Edilmiş NFC Kart Okuma
     bool checkNfcSwipe(char* outUid, size_t maxLen);
@@ -127,9 +130,6 @@ private:
     void _readSensors(uint32_t nowMs);
     void _handleSerialCommands();
     void _updateBarriers(uint32_t nowMs);
-    void _updateBuzzer(uint32_t nowMs);
-    uint8_t _getSlotPin(uint8_t slotId) const;
-};
     void _updateBuzzer(uint32_t nowMs);
     uint8_t _getSlotPin(uint8_t slotId) const;
 };

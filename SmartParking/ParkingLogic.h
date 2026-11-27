@@ -34,6 +34,7 @@ public:
     bool cancelReservation(uint8_t slotId, uint32_t nowMs);
     void updateConfig(uint32_t timeoutSeconds, bool demoMode);
     bool registerCard(const char* uid, const char* ownerName);
+    bool removeCard(const char* uid);
     
     // NFC Kart doğrulama ve giriş kararı (Edge case: Dolu otopark koruması)
     bool processNfcCard(const char* uid, uint32_t nowMs);

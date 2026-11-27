@@ -67,6 +67,7 @@ private:
     void _handleApiConfig();
     void _handleApiCardsGet();
     void _handleApiCardsPost();
+    void _handleApiCardsDelete();
     void _handleApiSimulate();
     void _handleApiInfo();        // GET /api/info : cihaz ve bağlantı bilgisi
     void _handleCorsPreflight();

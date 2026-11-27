@@ -80,6 +80,49 @@ bool ParkingLogic::registerCard(const char* uid, const char* ownerName) {
     return true;
 }
 
+bool ParkingLogic::removeCard(const char* uid) {
+    if (!_state || !uid || strlen(uid) == 0) return false;
+
+    int foundIndex = -1;
+    for (uint8_t i = 0; i < _state->registeredCardCount; i++) {
+        if (strcmp(_state->registeredCards[i].uid, uid) == 0) {
+            foundIndex = i;
+            break;
+        }
+    }
+
+    if (foundIndex < 0) {
+        Serial.print(F("[KART SILME RET] Kart bulunamadi: "));
+        Serial.println(uid);
+        return false;
+    }
+
+    uint8_t assignedSlot = _state->registeredCards[foundIndex].assignedSlotId;
+    if (assignedSlot >= 1 && assignedSlot <= TOTAL_SLOTS) {
+        // Eğer kart şu anda bir slota atanmışsa o slotun kart bilgisini temizle
+        _state->slots[assignedSlot - 1].assignedUid[0] = '\0';
+    }
+
+    // Kart listesinde silinen kartı kaydırarak listeden çıkar
+    for (uint8_t i = (uint8_t)foundIndex; i < _state->registeredCardCount - 1; i++) {
+        _state->registeredCards[i] = _state->registeredCards[i + 1];
+    }
+    _state->registeredCardCount--;
+    memset(&_state->registeredCards[_state->registeredCardCount], 0, sizeof(RegisteredCard));
+
+    if (_storage) {
+        _storage->saveCards(*_state);
+    }
+
+    char logMsg[48];
+    snprintf(logMsg, sizeof(logMsg), "Kart silindi: %s", uid);
+    _state->logs.add(EventType::INFO, 0, logMsg, millis());
+
+    Serial.print(F("[KART SILINDI] "));
+    Serial.println(uid);
+    return true;
+}
+
 void ParkingLogic::update(uint32_t nowMs) {
     if (!_state || !_hw) return;
 
@@ -247,7 +290,7 @@ bool ParkingLogic::processNfcCard(const char* uid, uint32_t nowMs) {
     // 3. Kenar Durumu: Otopark Tam Dolu mu?
     if (_state->isFull()) {
         _state->logs.add(EventType::ENTRY_DENIED, 0, "Giris Red: Otopark Tamamen DOLU!", nowMs);
-        _hw->updateDisplay(0, false, "OTOPARK DOLU!");
+        _hw->updateDisplay(0, false, nullptr, true, "OTOPARK DOLU!");
         Serial.println(F("[NFC RET] Otopark tamamen DOLU! Rezervasyonsuz arac giremez, bariyer acilmadi."));
         return false;
     }

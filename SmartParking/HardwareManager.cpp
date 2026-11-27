@@ -413,6 +413,21 @@ void HardwareManager::_handleSerialCommands() {
             } else {
                 Serial.println(F("[SERI PORT HATA] Mantik modulu bagli degil."));
             }
+        } else if (cmd.startsWith("DEL_CARD ") || cmd.startsWith("REMOVE_CARD ")) {
+            int spaceIdx = cmd.indexOf(' ');
+            String uid = cmd.substring(spaceIdx + 1);
+            uid.trim();
+            if (_logic) {
+                bool removed = _logic->removeCard(uid.c_str());
+                if (removed) {
+                    Serial.print(F("[SERI PORT] Kart silindi: "));
+                    Serial.println(uid);
+                } else {
+                    Serial.println(F("[SERI PORT HATA] Silinecek kart bulunamadi!"));
+                }
+            } else {
+                Serial.println(F("[SERI PORT HATA] Mantik modulu bagli degil."));
+            }
         } else if (cmd == "HELP" || cmd == "?") {
             Serial.println(F("\n--- GELISMIS SERI PORT DEBUG & KALIBRASYON KOMUTLARI ---"));
             Serial.println(F("  PARK <1-4>              -> Belirtilen slotu DOLU simule et"));
@@ -421,6 +436,7 @@ void HardwareManager::_handleSerialCommands() {
             Serial.println(F("  SERVO_TEST              -> Bariyerleri 0 -> 90 -> 0 derece test et"));
             Serial.println(F("  BUZZER_TEST             -> Buzzer aktif alarm sinyali testi"));
             Serial.println(F("  ADD_CARD <UID> [ISIM]   -> Hafizaya yeni NFC kart kaydet"));
+            Serial.println(F("  DEL_CARD <UID>          -> Hafizadan NFC kart sil"));
             Serial.println(F("  STATUS                  -> Anlik fiziksel sensör durumlarini dök"));
             Serial.println(F("  RESET                   -> Pin okuma moduna geri don"));
             Serial.println(F("---------------------------------------------------------\n"));

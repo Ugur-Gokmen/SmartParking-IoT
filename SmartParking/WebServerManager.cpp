@@ -150,6 +150,14 @@ void WebServerManager::_setupRoutes() {
         _handleApiCardsPost();
     });
 
+    // 7b. Kart Silme API'si (POST /api/cards/delete veya DELETE /api/cards)
+    _server.on("/api/cards/delete", HTTP_POST, [this]() {
+        _handleApiCardsDelete();
+    });
+    _server.on("/api/cards", HTTP_DELETE, [this]() {
+        _handleApiCardsDelete();
+    });
+
     // 8. Test / Simülasyon API'si (Telefon üzerinden sensör testi)
     _server.on("/api/simulate", HTTP_POST, [this]() {
         _handleApiSimulate();
@@ -197,7 +205,7 @@ void WebServerManager::_handleRoot() {
 
 void WebServerManager::_handleCorsPreflight() {
     _server.sendHeader("Access-Control-Allow-Origin", "*");
-    _server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    _server.sendHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
     _server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     _server.send(204);
 }
@@ -335,6 +343,24 @@ void WebServerManager::_handleApiCardsPost() {
         _sendJsonResponse(200, "{\"success\":true,\"message\":\"Kart basariyla kaydedildi.\"}");
     } else {
         _sendJsonResponse(400, "{\"success\":false,\"message\":\"Kart kaydedilemedi (8 kart limiti dolu).\"}");
+    }
+}
+
+void WebServerManager::_handleApiCardsDelete() {
+    if (!_logic || !_server.hasArg("uid")) {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"'uid' parametresi zorunludur!\"}");
+        return;
+    }
+
+    String uid = _server.arg("uid");
+    uid.trim();
+    uid.toUpperCase();
+
+    bool success = _logic->removeCard(uid.c_str());
+    if (success) {
+        _sendJsonResponse(200, "{\"success\":true,\"message\":\"Kart basariyla silindi.\"}");
+    } else {
+        _sendJsonResponse(404, "{\"success\":false,\"message\":\"Silinecek kart bulunamadi.\"}");
     }
 }
 
