@@ -55,7 +55,7 @@ void WebServerManager::init(GlobalParkingState* state, ParkingLogic* logic, Hard
     _setupRoutes();
 
     _server.begin();
-    _cloud.init(_state);
+    _cloud.init(_state, _logic);
     Serial.println(F("[KISI B] WebServerManager: HTTP Web Sunucusu 80 Portunda Baslatildi."));
 }
 

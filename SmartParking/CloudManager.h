@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include "State.h"
+#include "ParkingLogic.h"
 
 // Kart tipine göre doğru HTTP ve şifreli bağlantı kütüphaneleri
 #if defined(ESP8266)
@@ -26,7 +27,7 @@
  */
 class CloudManager {
 public:
-    void init(GlobalParkingState* state);
+    void init(GlobalParkingState* state, ParkingLogic* logic);
     void update(uint32_t nowMs);
 
     bool     isEnabled()  const { return _enabled; }
@@ -34,6 +35,8 @@ public:
 
 private:
     GlobalParkingState* _state{nullptr};
+    ParkingLogic*       _logic{nullptr};
+    uint32_t            _lastCmdCheckMs{0};   // son komut kontrolü anı
     bool         _enabled{false};     // FIREBASE_HOST tanımlı mı?
     bool         _lastOk{false};      // son gönderim başarılı mıydı?
     uint32_t     _lastCheckMs{0};     // son kontrol anı
@@ -44,6 +47,7 @@ private:
     HTTPClient   _http;               // HTTP isteklerini kuran yardımcı
     char         _body[1700];         // gönderilecek JSON için sabit tampon
 
-    bool _send(const char* path, const char* method, const char* json);
+    bool _send(const char* path, const char* method, const char* json, String* response = nullptr);
+    void _checkCommands(uint32_t nowMs);
     static uint32_t _hash(const char* s);
 };

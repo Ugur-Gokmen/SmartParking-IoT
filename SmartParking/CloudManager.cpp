@@ -12,9 +12,11 @@ constexpr uint32_t CLOUD_CHECK_MS     = 1000;   // saniyede bir "değişiklik va
 constexpr uint32_t CLOUD_MIN_GAP_MS   = 3000;   // başarılıysa en sık 3 sn'de bir gönder
 constexpr uint32_t CLOUD_RETRY_MS     = 15000;  // hata olduysa 15 sn bekle 
 constexpr uint32_t CLOUD_HEARTBEAT_MS = 30000;  // değişiklik olmasa da 30 sn'de bir "hayattayım"
+constexpr uint32_t CLOUD_CMD_POLL_MS  = 3000;   // 3 sn'de bir "komut var mı?" diye bak
 
-void CloudManager::init(GlobalParkingState* state) {
+void CloudManager::init(GlobalParkingState* state, ParkingLogic* logic) {
     _state   = state;
+    _logic   = logic;
     _enabled = strlen(FIREBASE_HOST) > 0;
 
     _tls.setInsecure();      // sertifika doğrulaması yok
@@ -34,6 +36,9 @@ void CloudManager::update(uint32_t nowMs) {
 
     //İnternet  yoksa hiç deneme. AP modunda da burada çıkar.
     if (WiFi.status() != WL_CONNECTED) return;
+    
+    // İnternetten gelen komutlara bak (sadece bulut bağlantısı sağlamsa)
+    if (_lastOk) _checkCommands(nowMs);
 
     //Çok sık gönderme. Son deneme hatalıysa daha uzun bekle.
     uint32_t minGap = _lastOk ? CLOUD_MIN_GAP_MS : CLOUD_RETRY_MS;
@@ -68,7 +73,7 @@ void CloudManager::update(uint32_t nowMs) {
     if (ok) _lastHash = h;
 }
 
-bool CloudManager::_send(const char* path, const char* method, const char* json) {
+bool CloudManager::_send(const char* path, const char* method, const char* json, String* response) {
     String url = String("https://") + FIREBASE_HOST + path;
 
     if (!_http.begin(_tls, url)) {
@@ -77,14 +82,16 @@ bool CloudManager::_send(const char* path, const char* method, const char* json)
     }
     _http.addHeader("Content-Type", "application/json");
 
-    int code = _http.sendRequest(method, (uint8_t*)json, strlen(json));
+    // GET ve DELETE'te gövde yok (json == nullptr), uzunluk 0 gider
+    int code = _http.sendRequest(method, (uint8_t*)json, json ? strlen(json) : 0);
+
+    // Cevap isteniyorsa oku (GET için)
+    if (response && code == 200) *response = _http.getString();
     _http.end();
 
-    // print=silent ile başarılı cevap 204, normalde 200 olur
     if (code == 200 || code == 204) return true;
 
-    // Negatif kod = bağlantı hatası. 401/403 = izin yok.
-    Serial.printf("[BULUT] Gonderilemedi, HTTP kodu: %d\n", code);
+    Serial.printf("[BULUT] %s basarisiz, HTTP kodu: %d\n", method, code);
     return false;
 }
 
@@ -97,4 +104,71 @@ uint32_t CloudManager::_hash(const char* s) {
         h *= 16777619u;
     }
     return h;
+}
+
+// ---------------------------------------------------------------------------
+// Basit JSON okuyucular. Sadece Firebase'in döndürdüğü küçük ve boşluksuz
+// JSON'lar için yeterli, örn: {"islem":"rezerve","slot":2}
+// ---------------------------------------------------------------------------
+static String jsonString(const String& json, const char* key) {
+    String pattern = String("\"") + key + "\":\"";    //  "islem":"
+    int start = json.indexOf(pattern);
+    if (start < 0) return "";
+    start += pattern.length();
+    int end = json.indexOf('"', start);              // kapanış tırnağı
+    if (end < 0) return "";
+    return json.substring(start, end);
+}
+
+static int jsonInt(const String& json, const char* key) {
+    String pattern = String("\"") + key + "\":";      //  "slot":
+    int start = json.indexOf(pattern);
+    if (start < 0) return 0;
+    return json.substring(start + pattern.length()).toInt();
+}
+
+void CloudManager::_checkCommands(uint32_t nowMs) {
+    if (!_logic) return;
+    if (nowMs - _lastCmdCheckMs < CLOUD_CMD_POLL_MS) return;
+    _lastCmdCheckMs = nowMs;
+
+    // 1) Bekleyen komut var mı?
+    String resp;
+    if (!_send("/otopark/komut.json", "GET", nullptr, &resp)) return;
+    if (resp.length() == 0 || resp == "null") return;   // komut yok
+
+    // 2) Komutu çöz
+    String islem = jsonString(resp, "islem");
+    int slot = jsonInt(resp, "slot");
+
+    bool ok = false;
+    const char* islemAdi = "bilinmiyor";   // sonuca yazılacak güvenli metin
+    const char* mesaj = "Bilinmeyen islem";
+
+    if (slot < 1 || slot > TOTAL_SLOTS) {
+        mesaj = "Gecersiz slot numarasi";
+    } else if (islem == "rezerve") {
+        islemAdi = "rezerve";
+        ok = _logic->reserveSlot((uint8_t)slot, nowMs);
+        mesaj = ok ? "Rezervasyon basarili" : "Slot bos degil";
+    } else if (islem == "iptal") {
+        islemAdi = "iptal";
+        ok = _logic->cancelReservation((uint8_t)slot, nowMs);
+        mesaj = ok ? "Rezervasyon iptal edildi" : "Aktif rezervasyon yok";
+    }
+
+    Serial.printf("[BULUT] Internetten komut: %s slot %d -> %s\n", islemAdi, slot, mesaj);
+    if (ok) _state->logs.add(EventType::INFO, (uint8_t)slot, "Komut internetten geldi", nowMs);
+
+    // 3) Komutu sil (bir daha uygulanmasın)
+    _send("/otopark/komut.json?print=silent", "DELETE", nullptr);
+
+    // 4) Sonucu yaz, uzaktaki sayfa buradan okuyacak
+    //    Dışarıdan gelen 'islem' metnini doğrudan yazmıyoruz (JSON'u bozabilir),
+    //    sadece bizim belirlediğimiz güvenli metinleri yazıyoruz.
+    char buf[180];
+    snprintf(buf, sizeof(buf),
+        "{\"islem\":\"%s\",\"slot\":%d,\"basarili\":%s,\"mesaj\":\"%s\",\"zaman\":{\".sv\":\"timestamp\"}}",
+        islemAdi, slot, ok ? "true" : "false", mesaj);
+    _send("/otopark/komutSonuc.json?print=silent", "PUT", buf);
 }
