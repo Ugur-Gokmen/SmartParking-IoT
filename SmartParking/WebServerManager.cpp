@@ -55,13 +55,15 @@ void WebServerManager::init(GlobalParkingState* state, ParkingLogic* logic, Hard
     _setupRoutes();
 
     _server.begin();
+    _cloud.init(_state);
     Serial.println(F("[KISI B] WebServerManager: HTTP Web Sunucusu 80 Portunda Baslatildi."));
 }
 
 void WebServerManager::update() {
-    if (_dnsRunning) _dns.processNextRequest();   // gelen DNS sorularını cevapla
+    if (_dnsRunning) _dns.processNextRequest();
     _server.handleClient();
     _checkWiFi(millis());
+    _cloud.update(millis());   //değişiklik varsa buluta gönder
 }
 
 String WebServerManager::getIpAddress() const {

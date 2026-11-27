@@ -4,6 +4,7 @@
 #include "State.h"
 #include "ParkingLogic.h"
 #include "HardwareManager.h"
+#include "CloudManager.h"
 
 #include <DNSServer.h>   // captive portal için mini DNS sunucusu (iki kartta da hazır gelir)
 #if defined(ESP8266)
@@ -43,6 +44,7 @@ private:
     bool                _isApMode{false};
     DNSServer _dns;                 // AP modunda tüm alan adlarını bize yönlendirir
     bool      _dnsRunning{false};
+    CloudManager _cloud;            // Firebase bağlantısı
 
     // Wi-Fi takip zamanlayıcıları
     uint32_t _lastWifiCheckMs{0};   // son kontrol anı
