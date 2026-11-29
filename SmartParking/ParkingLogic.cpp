@@ -199,6 +199,7 @@ bool ParkingLogic::reserveSlot(uint8_t slotId, uint32_t nowMs, const char* assig
     snprintf(msg, sizeof(msg), "Slot %u rezerve edildi (%lus, Kart: %s)", 
              slotId, (unsigned long)_state->config.timeoutSeconds, slot.assignedUid);
     _state->logs.add(EventType::RESERVATION, slotId, msg, nowMs);
+    _state->stats.totalReservations++;
 
     Serial.print(F("[REZERVASYON ONAY] "));
     Serial.println(msg);
@@ -290,7 +291,7 @@ bool ParkingLogic::processNfcCard(const char* uid, uint32_t nowMs) {
     // 3. Kenar Durumu: Otopark Tam Dolu mu?
     if (_state->isFull()) {
         _state->logs.add(EventType::ENTRY_DENIED, 0, "Giris Red: Otopark Tamamen DOLU!", nowMs);
-        _hw->updateDisplay(0, false, nullptr, true, "OTOPARK DOLU!");
+        _hw->updateDisplay(0, false, nullptr, _state->isApMode, "OTOPARK DOLU!");
         Serial.println(F("[NFC RET] Otopark tamamen DOLU! Rezervasyonsuz arac giremez, bariyer acilmadi."));
         return false;
     }
@@ -337,6 +338,7 @@ void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
             if (physicallyOccupied) {
                 // Araç doğrudan boş yere park etti (Rezervasyonsuz normal giriş)
                 slot.status = SlotStatus::DOLU;
+                _state->stats.totalParked++;
                 char msg[48];
                 snprintf(msg, sizeof(msg), "Slot %u dogrudan park edildi", slot.id);
                 _state->logs.add(EventType::PARKED, slot.id, msg, nowMs);
@@ -374,6 +376,7 @@ void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
                     }
                 }
 
+                _state->stats.totalTimeouts++;
                 char msg[48];
                 snprintf(msg, sizeof(msg), "Slot %u rezervasyon suresi DOLDU!", slot.id);
                 _state->logs.add(EventType::TIMEOUT, slot.id, msg, nowMs);
@@ -388,6 +391,7 @@ void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
                     // Beklenen araç başarıyla park etti
                     slot.status = SlotStatus::DOLU;
                     _authorizedPendingSlot = 0;
+                    _state->stats.totalParked++;
 
                     char msg[48];
                     snprintf(msg, sizeof(msg), "Slot %u rezerve arac park etti", slot.id);
@@ -396,6 +400,7 @@ void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
                 } else {
                     // İZİNSİZ / YANLIŞ PARK! (Bariyerden kart okutmadan veya başka araç girdi)
                     slot.status = SlotStatus::YANLIS_PARK;
+                    _state->stats.totalWrongParks++;
 
                     char msg[48];
                     snprintf(msg, sizeof(msg), "ALARM: Slot %u izinsiz/yanlis park!", slot.id);
@@ -475,6 +480,6 @@ void ParkingLogic::_syncActuators(uint32_t nowMs) {
     for (uint8_t i = 0; i < TOTAL_SLOTS; i++) {
         _hw->updateSlotLed(_state->slots[i].id, _state->slots[i].status, nowMs);
     }
-    _hw->updateDisplay(_state->getFreeSlotCount(), _state->hasWrongParkAlert, _state->slots, true, nullptr);
+    _hw->updateDisplay(_state->getFreeSlotCount(), _state->hasWrongParkAlert, _state->slots, _state->isApMode, nullptr);
 }
 

@@ -119,12 +119,20 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .btn-save { background: var(--green); color: black; }
     .form-msg { font-size: 0.75rem; margin-top: 6px; min-height: 1em; }
 
+    /* --- İstatistik paneli --- */
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+    .stat-card { background: var(--card-bg); border-radius: 10px; padding: 10px 4px; text-align: center; border: 1px solid #334155; }
+    .stat-val { font-size: 1.15rem; font-weight: 800; color: var(--blue); }
+    .stat-lbl { font-size: 0.65rem; color: var(--text-muted); margin-top: 2px; }
+
     /* --- Kart listesi --- */
     .settings-divider { border: none; border-top: 1px solid #334155; margin: 14px 0; }
     .card-list { margin-bottom: 8px; font-size: 0.8rem; }
-    .card-item { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #334155; }
+    .card-item { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #334155; }
     .card-item:last-child { border-bottom: none; }
     .card-uid { font-family: monospace; color: #c4b5fd; }
+    .btn-del { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; padding: 3px 8px; font-size: 0.7rem; border-radius: 6px; }
+    .btn-del:hover { background: #ef4444; color: white; }
     .custom-row input { min-width: 0; }
 
     /* --- AP bağlantı bilgisi kutusu --- */
@@ -148,6 +156,26 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <span style="font-size:0.75rem; color:var(--text-muted);" id="connectionStatus">Baglaniyor...</span>
     </div>
     <div id="freeBadge" class="badge badge-green">Boş: 4 / 4</div>
+  </div>
+
+  <!-- İstatistik Özeti -->
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-val" id="statParked">0</div>
+      <div class="stat-lbl">Toplam Park</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-val" id="statReservations">0</div>
+      <div class="stat-lbl">Rezervasyon</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-val" id="statTimeouts">0</div>
+      <div class="stat-lbl">Zaman Aşımı</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-val" style="color:var(--red);" id="statWrongParks">0</div>
+      <div class="stat-lbl">Yanlış Park</div>
+    </div>
   </div>
 
   <!-- Slot Kartları -->
@@ -265,6 +293,14 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           alertBanner.style.display = 'block';
         } else {
           alertBanner.style.display = 'none';
+        }
+
+        // İstatistikleri güncelle
+        if (data.stats) {
+          document.getElementById('statParked').innerText = data.stats.parked || 0;
+          document.getElementById('statReservations').innerText = data.stats.reservations || 0;
+          document.getElementById('statTimeouts').innerText = data.stats.timeouts || 0;
+          document.getElementById('statWrongParks').innerText = data.stats.wrongParks || 0;
         }
 
         // Slot kartlarını çiz
@@ -405,12 +441,33 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           html += `
             <div class="card-item">
               <span><span class="card-uid">${escapeHtml(c.uid)}</span> · ${escapeHtml(c.owner)}</span>
-              <span style="color:var(--text-muted)">${slotText}</span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span style="color:var(--text-muted)">${slotText}</span>
+                <button class="btn-del" onclick="deleteCard('${escapeHtml(c.uid)}')">Sil</button>
+              </div>
             </div>`;
         });
         list.innerHTML = html;
       } catch (e) {
         // ulaşılamazsa eski liste ekranda kalsın
+      }
+    }
+
+    // Kart silme işlemi
+    async function deleteCard(uid) {
+      if (!confirm(`"${uid}" kartını silmek istediğinize emin misiniz?`)) return;
+      const msg = document.getElementById('cardMsg');
+      try {
+        const res = await fetch(`/api/cards/delete?uid=${encodeURIComponent(uid)}`, { method: 'POST' });
+        const data = await res.json();
+        msg.style.color = data.success ? 'var(--green)' : 'var(--red)';
+        msg.innerText = data.message;
+        if (data.success) {
+          loadCards();
+        }
+      } catch (e) {
+        msg.style.color = 'var(--red)';
+        msg.innerText = 'Cihaza ulaşılamadı.';
       }
     }
 

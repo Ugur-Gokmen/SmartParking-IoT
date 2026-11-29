@@ -52,6 +52,7 @@ void WebServerManager::init(GlobalParkingState* state, ParkingLogic* logic, Hard
     _hw = hw;
 
     _setupWiFi();
+    if (_state) _state->isApMode = _isApMode;
     _setupRoutes();
 
     _server.begin();
@@ -90,12 +91,14 @@ void WebServerManager::_setupWiFi() {
 
     if (WiFi.status() == WL_CONNECTED) {
         _isApMode = false;
+        if (_state) _state->isApMode = false;
         Serial.print(F("[WIFI] Baglandi! Cihaz IP Adresi: "));
         Serial.println(WiFi.localIP());
     } else {
 
         // Wi-Fi bulunamadı. Hemen AP modu devreye girer.
         _isApMode = true;
+        if (_state) _state->isApMode = true;
         WiFi.mode(WIFI_AP_STA);
         WiFi.setAutoReconnect(false);  // sürekli aramayı kapat
         WiFi.disconnect();             // devam eden aramayı durdur, anten AP'ye odaklansın
@@ -436,6 +439,7 @@ void WebServerManager::_checkWiFi(uint32_t nowMs) {
 
         if (_isApMode) {           //AP'ye artık gerek yok, kapat
             _isApMode = false;
+            if (_state) _state->isApMode = false;
             _stopCaptivePortal();
             WiFi.softAPdisconnect(true);
             WiFi.mode(WIFI_STA);
@@ -454,6 +458,7 @@ void WebServerManager::_checkWiFi(uint32_t nowMs) {
     // 15 sn geçti ve hâlâ yoksa kendi ağımızı açalım
     if (!_isApMode && nowMs - _lostSinceMs > 15000) {
         _isApMode = true;
+        if (_state) _state->isApMode = true;
         WiFi.mode(WIFI_AP_STA);
         WiFi.setAutoReconnect(false);  // sürekli aramayı kapat
         WiFi.disconnect();             // anten AP'ye odaklansın

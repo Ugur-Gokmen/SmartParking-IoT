@@ -145,6 +145,16 @@ struct SystemConfig {
     uint16_t debounceDelayMs{DEFAULT_DEBOUNCE_DELAY_MS}; // Sensör kararlılık filtresi süresi
 };
 
+/**
+ * @brief Otopark kullanım istatistikleri
+ */
+struct ParkingStats {
+    uint32_t totalReservations{0}; // Toplam yapılan rezervasyon sayısı
+    uint32_t totalTimeouts{0};     // Zaman aşımına uğrayan rezervasyon sayısı
+    uint32_t totalParked{0};       // Başarıyla park eden toplam araç sayısı
+    uint32_t totalWrongParks{0};   // Hatalı / izinsiz park ihlali sayısı
+};
+
 // ----------------------------------------------------------------------------
 // 4. RING BUFFER (DAİRESEL KUYRUK) - SABİT BELLEK YÖNETİMİ
 // ----------------------------------------------------------------------------
@@ -215,6 +225,8 @@ struct GlobalParkingState {
     bool           hasWrongParkAlert{false}; // Aktif yanlış park alarmı var mı?
     bool           entryBarrierOpen{false};  // Giriş bariyerinin durumu
     bool           exitBarrierOpen{false};   // Çıkış bariyerinin durumu
+    bool           isApMode{true};           // AP modunda mı (true) yoksa STA Wi-Fi bağlı mı (false)?
+    ParkingStats   stats;                    // Canlı istatistik sayaçları
 
     /**
      * @brief Boş slot sayısını döner
@@ -249,15 +261,20 @@ inline size_t serializeStatusJson(const GlobalParkingState& state, uint32_t nowM
     if (!outputBuffer || maxLen == 0) return 0;
 
     int written = snprintf(outputBuffer, maxLen,
-        "{\"freeSlots\":%u,\"totalSlots\":%u,\"isFull\":%s,\"demoMode\":%s,\"timeoutSec\":%lu,\"wrongPark\":%s,\"barrier\":{\"entry\":%s,\"exit\":%s},\"slots\":[",
+        "{\"freeSlots\":%u,\"totalSlots\":%u,\"isFull\":%s,\"isApMode\":%s,\"demoMode\":%s,\"timeoutSec\":%lu,\"wrongPark\":%s,\"barrier\":{\"entry\":%s,\"exit\":%s},\"stats\":{\"reservations\":%lu,\"timeouts\":%lu,\"parked\":%lu,\"wrongParks\":%lu},\"slots\":[",
         state.getFreeSlotCount(),
         TOTAL_SLOTS,
         state.isFull() ? "true" : "false",
+        state.isApMode ? "true" : "false",
         state.config.demoMode ? "true" : "false",
         (unsigned long)state.config.timeoutSeconds,
         state.hasWrongParkAlert ? "true" : "false",
         state.entryBarrierOpen ? "true" : "false",
-        state.exitBarrierOpen ? "true" : "false"
+        state.exitBarrierOpen ? "true" : "false",
+        (unsigned long)state.stats.totalReservations,
+        (unsigned long)state.stats.totalTimeouts,
+        (unsigned long)state.stats.totalParked,
+        (unsigned long)state.stats.totalWrongParks
     );
 
     if (written < 0 || (size_t)written >= maxLen) return 0;
