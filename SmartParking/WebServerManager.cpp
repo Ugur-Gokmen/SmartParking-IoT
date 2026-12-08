@@ -218,7 +218,7 @@ void WebServerManager::_handleCorsPreflight() {
 
 void WebServerManager::_sendJsonResponse(int code, const char* json) {
     _server.sendHeader("Access-Control-Allow-Origin", "*");
-    _server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    _server.sendHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
     _server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     _server.send(code, "application/json", json ? json : "{}");
 }
@@ -253,13 +253,16 @@ void WebServerManager::_handleApiReserve() {
     const char* cardArg = (cardStr.length() > 0) ? cardStr.c_str() : nullptr;
 
     // 4) Asıl kararı ParkingLogic verir
-    bool success = _logic->reserveSlot((uint8_t)slotId, millis(), cardArg);
+    ReserveResult res = _logic->reserveSlotWithResult((uint8_t)slotId, millis(), cardArg);
 
-    if (success) {
+    if (res == ReserveResult::OK) {
         _sendJsonResponse(200, "{\"success\":true,\"message\":\"Rezervasyon basarili!\"}");
     } else {
-        // 409 = Conflict: istek doğru ama şu anki durumla uyuşmuyor
-        _sendJsonResponse(409, "{\"success\":false,\"message\":\"Bu slot bos degil veya bu kart baska bir yerde rezerve!\"}");
+        // 409 = Conflict: slot dolu, kart baska yerde veya bosta kart yok
+        char resp[128];
+        snprintf(resp, sizeof(resp), "{\"success\":false,\"message\":\"%s\"}",
+                 ParkingLogic::reserveResultToMessage(res));
+        _sendJsonResponse(409, resp);
     }
 }
 
@@ -479,9 +482,9 @@ void WebServerManager::_checkWiFi(uint32_t nowMs) {
         if (_state) _state->logs.add(EventType::INFO, 0, "AP modu acildi (Otopark-ESP)", nowMs);
     }
 
-    // AP modundayken: dakikada bir, en fazla 10 saniye hotspot'u dene, sonra sus
+    // AP modundayken: 5 dakikada bir, en fazla 10 saniye hotspot'u dene, sonra sus
     if (_isApMode) {
-        if (!_tryingStaInAp && nowMs - _lastReconnectMs > 60000) {
+        if (!_tryingStaInAp && nowMs - _lastReconnectMs > 300000) {
             _tryingStaInAp = true;
             _lastReconnectMs = nowMs;
             Serial.println(F("[WIFI] Hotspot tekrar deneniyor (10 sn)..."));

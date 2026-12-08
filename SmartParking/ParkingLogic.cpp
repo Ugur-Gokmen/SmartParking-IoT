@@ -14,6 +14,8 @@ void ParkingLogic::init(GlobalParkingState* state, HardwareManager* hw, StorageM
         _state->slots[i].status = SlotStatus::BOS;
         _state->slots[i].reservedAtMs = 0;
         _state->slots[i].assignedUid[0] = '\0';
+        _state->slots[i].entryAuthorized = false;
+        _state->slots[i].authorizedAtMs = 0;
         _state->slots[i].timeoutDurationMs = _state->config.demoMode ? 
             DEFAULT_RESERVATION_TIMEOUT_DEMO_MS : DEFAULT_RESERVATION_TIMEOUT_REAL_MS;
     }
@@ -24,8 +26,8 @@ void ParkingLogic::init(GlobalParkingState* state, HardwareManager* hw, StorageM
         loadedFromStorage = _storage->loadAll(_state);
     }
 
-    // Eğer hafıza boşsa veya ilk kurulumsa demo kartları kaydet
-    if (!loadedFromStorage || _state->registeredCardCount == 0) {
+    // Yalnızca ilk kurulumda (hafızada henüz kayıt yoksa) demo kartları kaydet
+    if (!loadedFromStorage) {
         registerCard(AUTHORIZED_NFC_CARD_1, "Demo Surucu 1");
         registerCard(AUTHORIZED_NFC_CARD_2, "Demo Surucu 2");
         if (_storage) {
@@ -44,8 +46,12 @@ bool ParkingLogic::registerCard(const char* uid, const char* ownerName) {
     // Kart zaten kayıtlı mı kontrol et
     for (uint8_t i = 0; i < _state->registeredCardCount; i++) {
         if (strcmp(_state->registeredCards[i].uid, uid) == 0) {
-            if (ownerName) {
+            if (ownerName && strlen(ownerName) > 0) {
                 strncpy(_state->registeredCards[i].ownerName, ownerName, sizeof(_state->registeredCards[i].ownerName) - 1);
+                _state->registeredCards[i].ownerName[sizeof(_state->registeredCards[i].ownerName) - 1] = '\0';
+                if (_storage) {
+                    _storage->saveCards(*_state);
+                }
             }
             return true;
         }
@@ -99,8 +105,12 @@ bool ParkingLogic::removeCard(const char* uid) {
 
     uint8_t assignedSlot = _state->registeredCards[foundIndex].assignedSlotId;
     if (assignedSlot >= 1 && assignedSlot <= TOTAL_SLOTS) {
-        // Eğer kart şu anda bir slota atanmışsa o slotun kart bilgisini temizle
-        _state->slots[assignedSlot - 1].assignedUid[0] = '\0';
+        if (_state->slots[assignedSlot - 1].status == SlotStatus::REZERVE) {
+            // Silinen karta bağlı aktif rezervasyonu da iptal et
+            cancelReservation(assignedSlot, millis());
+        } else {
+            _state->slots[assignedSlot - 1].assignedUid[0] = '\0';
+        }
     }
 
     // Kart listesinde silinen kartı kaydırarak listeden çıkar
@@ -127,7 +137,7 @@ void ParkingLogic::update(uint32_t nowMs) {
     if (!_state || !_hw) return;
 
     // 1. NFC Okuma Denetimi
-    char uidBuffer[16];
+    char uidBuffer[24];
     if (_hw->checkNfcSwipe(uidBuffer, sizeof(uidBuffer))) {
         processNfcCard(uidBuffer, nowMs);
     }
@@ -144,8 +154,20 @@ void ParkingLogic::update(uint32_t nowMs) {
     _syncActuators(nowMs);
 }
 
-bool ParkingLogic::reserveSlot(uint8_t slotId, uint32_t nowMs, const char* assignedCardUid) {
-    if (!_state || slotId < 1 || slotId > TOTAL_SLOTS) return false;
+const char* ParkingLogic::reserveResultToMessage(ReserveResult res) {
+    switch (res) {
+        case ReserveResult::OK:             return "Rezervasyon basarili!";
+        case ReserveResult::INVALID_SLOT:   return "Gecersiz slot numarasi!";
+        case ReserveResult::SLOT_NOT_FREE:  return "Slot su an bos degil!";
+        case ReserveResult::CARD_BUSY:      return "Bu kart baska bir slota atanmis!";
+        case ReserveResult::CARD_NOT_FOUND: return "Secilen kart sistemde kayitli degil!";
+        case ReserveResult::NO_FREE_CARD:   return "Bosta kayitli kart yok! Once yeni kart ekleyin.";
+        default:                            return "Rezervasyon yapilamadi!";
+    }
+}
+
+ReserveResult ParkingLogic::reserveSlotWithResult(uint8_t slotId, uint32_t nowMs, const char* assignedCardUid) {
+    if (!_state || slotId < 1 || slotId > TOTAL_SLOTS) return ReserveResult::INVALID_SLOT;
 
     SlotData& slot = _state->slots[slotId - 1];
 
@@ -154,22 +176,27 @@ bool ParkingLogic::reserveSlot(uint8_t slotId, uint32_t nowMs, const char* assig
         Serial.print(F("[REZERVASYON RET] Slot "));
         Serial.print(slotId);
         Serial.println(F(" bos degil, rezerve edilemez."));
-        return false;
+        return ReserveResult::SLOT_NOT_FREE;
     }
 
     // Kart Eşleştirme ve Dinamik Havuz Kontrolü
     int matchedCardIdx = -1;
-    if (assignedCardUid && strlen(assignedCardUid) > 0) {
+    bool explicitCard = (assignedCardUid && strlen(assignedCardUid) > 0);
+    if (explicitCard) {
         for (uint8_t i = 0; i < _state->registeredCardCount; i++) {
             if (strcmp(_state->registeredCards[i].uid, assignedCardUid) == 0) {
                 if (_state->registeredCards[i].assignedSlotId > 0 && _state->registeredCards[i].assignedSlotId != slotId) {
                     Serial.print(F("[REZERVASYON RET] Kart zaten baska bir slota atanmis: Slot "));
                     Serial.println(_state->registeredCards[i].assignedSlotId);
-                    return false;
+                    return ReserveResult::CARD_BUSY;
                 }
                 matchedCardIdx = i;
                 break;
             }
+        }
+        if (matchedCardIdx < 0) {
+            Serial.println(F("[REZERVASYON RET] Secilen kart sistemde kayitli degil!"));
+            return ReserveResult::CARD_NOT_FOUND;
         }
     } else {
         // Belirtilmediyse boştaki ilk kayıtlı kartı otomatik ata
@@ -179,21 +206,21 @@ bool ParkingLogic::reserveSlot(uint8_t slotId, uint32_t nowMs, const char* assig
                 break;
             }
         }
+        if (matchedCardIdx < 0) {
+            Serial.println(F("[REZERVASYON RET] Bosta kayitli kart yok!"));
+            return ReserveResult::NO_FREE_CARD;
+        }
     }
 
     slot.status = SlotStatus::REZERVE;
     slot.reservedAtMs = nowMs;
     slot.timeoutDurationMs = (_state->config.timeoutSeconds * 1000);
+    slot.entryAuthorized = false;
+    slot.authorizedAtMs = 0;
 
-    if (matchedCardIdx >= 0) {
-        strncpy(slot.assignedUid, _state->registeredCards[matchedCardIdx].uid, sizeof(slot.assignedUid) - 1);
-        slot.assignedUid[sizeof(slot.assignedUid) - 1] = '\0';
-        _state->registeredCards[matchedCardIdx].assignedSlotId = slotId;
-    } else {
-        // Havuzda boşta kart yoksa genel demo kartını bağla
-        strncpy(slot.assignedUid, AUTHORIZED_NFC_UID_DEMO, sizeof(slot.assignedUid) - 1);
-        slot.assignedUid[sizeof(slot.assignedUid) - 1] = '\0';
-    }
+    strncpy(slot.assignedUid, _state->registeredCards[matchedCardIdx].uid, sizeof(slot.assignedUid) - 1);
+    slot.assignedUid[sizeof(slot.assignedUid) - 1] = '\0';
+    _state->registeredCards[matchedCardIdx].assignedSlotId = slotId;
 
     char msg[48];
     snprintf(msg, sizeof(msg), "Slot %u rezerve edildi (%lus, Kart: %s)", 
@@ -203,7 +230,7 @@ bool ParkingLogic::reserveSlot(uint8_t slotId, uint32_t nowMs, const char* assig
 
     Serial.print(F("[REZERVASYON ONAY] "));
     Serial.println(msg);
-    return true;
+    return ReserveResult::OK;
 }
 
 bool ParkingLogic::cancelReservation(uint8_t slotId, uint32_t nowMs) {
@@ -215,21 +242,13 @@ bool ParkingLogic::cancelReservation(uint8_t slotId, uint32_t nowMs) {
         return false;
     }
 
-    // Kart havuzundaki atamayı serbest bırak
-    for (uint8_t i = 0; i < _state->registeredCardCount; i++) {
-        if (_state->registeredCards[i].assignedSlotId == slotId) {
-            _state->registeredCards[i].assignedSlotId = 0;
-            break;
-        }
-    }
+    _releaseCardForSlot(slotId);
 
     slot.status = SlotStatus::BOS;
     slot.reservedAtMs = 0;
     slot.assignedUid[0] = '\0';
-
-    if (_authorizedPendingSlot == slotId) {
-        _authorizedPendingSlot = 0;
-    }
+    slot.entryAuthorized = false;
+    slot.authorizedAtMs = 0;
 
     char msg[48];
     snprintf(msg, sizeof(msg), "Slot %u rezervasyonu iptal edildi", slotId);
@@ -263,26 +282,27 @@ bool ParkingLogic::processNfcCard(const char* uid, uint32_t nowMs) {
     Serial.print(F("[NFC OKUNDU] Kart UID: "));
     Serial.println(uid);
 
-    // 1. Bu karta atanmış aktif bir REZERVE slot var mı kontrol et
+    // 1. Bu karta atanmış aktif bir REZERVE slot var mı kontrol et (Master key yok; her kart kendi slotunu açar)
     uint8_t matchedSlotId = 0;
     for (uint8_t i = 0; i < TOTAL_SLOTS; i++) {
-        if (_state->slots[i].status == SlotStatus::REZERVE) {
-            if (strcmp(_state->slots[i].assignedUid, uid) == 0 || strcmp(uid, AUTHORIZED_NFC_UID_DEMO) == 0) {
-                matchedSlotId = _state->slots[i].id;
-                break;
-            }
+        if (_state->slots[i].status == SlotStatus::REZERVE &&
+            _state->slots[i].assignedUid[0] != '\0' &&
+            strcmp(_state->slots[i].assignedUid, uid) == 0) {
+            matchedSlotId = _state->slots[i].id;
+            break;
         }
     }
 
-    // 2. Eğer rezerve slot eşleşmesi varsa (Otopark dolu olsa dahi) giriş izni ver
+    // 2. Eğer rezerve slot eşleşmesi varsa (Otopark dolu olsa dahi) o slota giriş izni ver
     if (matchedSlotId > 0) {
-        _authorizedPendingSlot = matchedSlotId;
-        _authorizedPendingAtMs = nowMs;
-        
+        SlotData& matchedSlot = _state->slots[matchedSlotId - 1];
+        matchedSlot.entryAuthorized = true;
+        matchedSlot.authorizedAtMs = nowMs;
+
         char msg[48];
         snprintf(msg, sizeof(msg), "NFC Onay: Rezerve Kart! Slot %u acildi", matchedSlotId);
         _state->logs.add(EventType::ENTRY_ALLOWED, matchedSlotId, msg, nowMs);
-        
+
         _hw->setEntryBarrier(true, nowMs);
         _state->entryBarrierOpen = true;
         return true;
@@ -291,12 +311,12 @@ bool ParkingLogic::processNfcCard(const char* uid, uint32_t nowMs) {
     // 3. Kenar Durumu: Otopark Tam Dolu mu?
     if (_state->isFull()) {
         _state->logs.add(EventType::ENTRY_DENIED, 0, "Giris Red: Otopark Tamamen DOLU!", nowMs);
-        _hw->updateDisplay(0, false, nullptr, _state->isApMode, "OTOPARK DOLU!");
+        _hw->updateDisplay(0, false, _state->slots, _state->isApMode, "OTOPARK DOLU!");
         Serial.println(F("[NFC RET] Otopark tamamen DOLU! Rezervasyonsuz arac giremez, bariyer acilmadi."));
         return false;
     }
 
-    // 4. Rezerve yeri yok ama otoparkta boş yer var: Kayıtlı kart mı kontrol et
+    // 4. Rezerve yeri yok ama otoparkta boş yer var: Kayıtlı kart havuzunda var mı?
     bool isRegistered = false;
     for (uint8_t i = 0; i < _state->registeredCardCount; i++) {
         if (strcmp(_state->registeredCards[i].uid, uid) == 0) {
@@ -304,12 +324,8 @@ bool ParkingLogic::processNfcCard(const char* uid, uint32_t nowMs) {
             break;
         }
     }
-    if (strcmp(uid, AUTHORIZED_NFC_UID_DEMO) == 0) {
-        isRegistered = true;
-    }
 
     if (isRegistered) {
-        _authorizedPendingSlot = 0; // Herhangi bir rezerve slota izin vermiyoruz
         _state->logs.add(EventType::ENTRY_ALLOWED, 0, "Yetkili Kart: Bos yere giris izni", nowMs);
         _hw->setEntryBarrier(true, nowMs);
         _state->entryBarrierOpen = true;
@@ -318,6 +334,7 @@ bool ParkingLogic::processNfcCard(const char* uid, uint32_t nowMs) {
 
     // 5. Kayıtsız yetkisiz kart
     _state->logs.add(EventType::ENTRY_DENIED, 0, "Yetkisiz NFC Kart Reddedildi!", nowMs);
+    _hw->updateDisplay(_state->getFreeSlotCount(), false, _state->slots, _state->isApMode, "YETKISIZ KART!");
     Serial.println(F("[NFC RET] Kayitsiz yetkisiz kart!"));
     return false;
 }
@@ -325,6 +342,15 @@ bool ParkingLogic::processNfcCard(const char* uid, uint32_t nowMs) {
 // ----------------------------------------------------------------------------
 // DURUM MAKİNESİ (FINITE STATE MACHINE) İÇ ADIMLARI
 // ----------------------------------------------------------------------------
+
+void ParkingLogic::_releaseCardForSlot(uint8_t slotId) {
+    if (!_state || slotId < 1 || slotId > TOTAL_SLOTS) return;
+    for (uint8_t i = 0; i < _state->registeredCardCount; i++) {
+        if (_state->registeredCards[i].assignedSlotId == slotId) {
+            _state->registeredCards[i].assignedSlotId = 0;
+        }
+    }
+}
 
 void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
     SlotData& slot = _state->slots[slotIndex];
@@ -352,8 +378,9 @@ void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
         // --------------------------------------------------------------------
         case SlotStatus::REZERVE: {
             // A) NFC Onay Toleransı Kontrolü (15 sn içinde park edilmezse yetkiyi düşür)
-            if (_authorizedPendingSlot == slot.id && (nowMs - _authorizedPendingAtMs > NFC_AUTH_HOLD_TIMEOUT_MS)) {
-                _authorizedPendingSlot = 0;
+            if (slot.entryAuthorized && (nowMs - slot.authorizedAtMs > NFC_AUTH_HOLD_TIMEOUT_MS)) {
+                slot.entryAuthorized = false;
+                slot.authorizedAtMs = 0;
                 char msg[48];
                 snprintf(msg, sizeof(msg), "Slot %u: NFC giris suresi (15s) doldu!", slot.id);
                 _state->logs.add(EventType::INFO, slot.id, msg, nowMs);
@@ -366,15 +393,9 @@ void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
                 slot.status = SlotStatus::BOS;
                 slot.reservedAtMs = 0;
                 slot.assignedUid[0] = '\0';
-                if (_authorizedPendingSlot == slot.id) {
-                    _authorizedPendingSlot = 0;
-                }
-                for (uint8_t c = 0; c < _state->registeredCardCount; c++) {
-                    if (_state->registeredCards[c].assignedSlotId == slot.id) {
-                        _state->registeredCards[c].assignedSlotId = 0;
-                        break;
-                    }
-                }
+                slot.entryAuthorized = false;
+                slot.authorizedAtMs = 0;
+                _releaseCardForSlot(slot.id);
 
                 _state->stats.totalTimeouts++;
                 char msg[48];
@@ -387,10 +408,11 @@ void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
             // C) Fiziksel Araç Geldi mi?
             if (physicallyOccupied) {
                 // Bu araç NFC ile 15 sn içinde doğrulanmış rezerve araç mı?
-                if (_authorizedPendingSlot == slot.id) {
+                if (slot.entryAuthorized) {
                     // Beklenen araç başarıyla park etti
                     slot.status = SlotStatus::DOLU;
-                    _authorizedPendingSlot = 0;
+                    slot.entryAuthorized = false;
+                    slot.authorizedAtMs = 0;
                     _state->stats.totalParked++;
 
                     char msg[48];
@@ -416,10 +438,13 @@ void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
         // --------------------------------------------------------------------
         case SlotStatus::DOLU: {
             if (!physicallyOccupied) {
-                // Araç ayrıldı, slot boşaldı
+                // Araç ayrıldı, slot boşaldı ve bağlı kart tekrar serbest bırakıldı
                 slot.status = SlotStatus::BOS;
                 slot.reservedAtMs = 0;
                 slot.assignedUid[0] = '\0';
+                slot.entryAuthorized = false;
+                slot.authorizedAtMs = 0;
+                _releaseCardForSlot(slot.id);
 
                 char msg[48];
                 snprintf(msg, sizeof(msg), "Slot %u araci ayrildi, yer bos", slot.id);
@@ -448,10 +473,13 @@ void ParkingLogic::_updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs) {
                     _state->logs.add(EventType::INFO, slot.id, msg, nowMs);
                     Serial.println(msg);
                 } else {
-                    // Rezervasyon süresi geçmişse BOS durumuna dön
+                    // Rezervasyon süresi geçmişse BOS durumuna dön ve bağlı kartı serbest bırak
                     slot.status = SlotStatus::BOS;
                     slot.reservedAtMs = 0;
                     slot.assignedUid[0] = '\0';
+                    slot.entryAuthorized = false;
+                    slot.authorizedAtMs = 0;
+                    _releaseCardForSlot(slot.id);
                     char msg[48];
                     snprintf(msg, sizeof(msg), "Slot %u hatali arac ayrildi, yer bosa dustu", slot.id);
                     _state->logs.add(EventType::INFO, slot.id, msg, nowMs);
@@ -477,6 +505,9 @@ void ParkingLogic::_checkWrongParkAlarms(uint32_t nowMs) {
 }
 
 void ParkingLogic::_syncActuators(uint32_t nowMs) {
+    _state->entryBarrierOpen = _hw->isEntryBarrierOpen();
+    _state->exitBarrierOpen  = _hw->isExitBarrierOpen();
+
     for (uint8_t i = 0; i < TOTAL_SLOTS; i++) {
         _hw->updateSlotLed(_state->slots[i].id, _state->slots[i].status, nowMs);
     }

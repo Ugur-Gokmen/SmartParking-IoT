@@ -53,7 +53,7 @@ private:
     bool     _tryingStaInAp{false};  // AP modundayken şu an hotspot'u deniyor muyuz?
 
     // Statik JSON tamponu (Heap parçalanmasını önler)
-    char _jsonBuffer[1536];
+    char _jsonBuffer[2048];
 
     void _setupWiFi();
     void _setupRoutes();

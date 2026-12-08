@@ -4,6 +4,14 @@
 #include "Config.h"
 #include "State.h"
 
+#if defined(ESP8266)
+    #include <Servo.h>
+#elif defined(ESP32)
+    #if __has_include(<esp_arduino_version.h>)
+        #include <esp_arduino_version.h>
+    #endif
+#endif
+
 #if ENABLE_RC522_RFID
     #include <SPI.h>
     #include <MFRC522.h>
@@ -13,6 +21,13 @@
     #include <Wire.h>
     #include <Adafruit_GFX.h>
     #include <Adafruit_SSD1306.h>
+#endif
+
+#if defined(ESP32) && defined(PIN_WS2812) && __has_include(<Adafruit_NeoPixel.h>)
+    #define ENABLE_WS2812_LEDS 1
+    #include <Adafruit_NeoPixel.h>
+#else
+    #define ENABLE_WS2812_LEDS 0
 #endif
 
 // Forward declaration
@@ -25,7 +40,8 @@ class ParkingLogic;
  *  - Gerçek RC522 SPI RFID/NFC Sürücüsü
  *  - 0.96" I2C OLED (128x64) Ekran Sürücüsü (Adafruit SSD1306)
  *  - Adım adım yumuşak servo kontrolü (SmoothBarrierServo)
- *  - 2 saniyelik kararlılık (Debounce) filtresi
+ *  - 300 ms kararlılık (Debounce) filtresi
+ *  - 8'li WS2812 LED tabela sürücüsü (Her slota 2 LED)
  *  - Gelişmiş Seri Port Debug & Kalibrasyon Komutları
  */
 
@@ -70,9 +86,11 @@ public:
     void simulateSlot(uint8_t slotId, bool occupied);
     void simulateNfcCard(const char* uid);
 
-    // Bariyer anlık açı bilgileri
+    // Bariyer anlık açı ve durum bilgileri
     int getEntryBarrierAngle() const;
     int getExitBarrierAngle() const;
+    bool isEntryBarrierOpen() const { return _entryServo.isOpen; }
+    bool isExitBarrierOpen() const { return _exitServo.isOpen; }
 
 private:
     ParkingLogic* _logic{nullptr};
@@ -80,12 +98,16 @@ private:
     // Bloklamayan, adım adım yumuşak servo kontrol yapısı
     struct SmoothBarrierServo {
         uint8_t  pin{0};
+        uint8_t  ledcChannel{0};
         int      currentAngle{SERVO_BARRIER_CLOSED_ANGLE};
         int      targetAngle{SERVO_BARRIER_CLOSED_ANGLE};
         uint32_t lastStepMs{0};
         uint32_t stepIntervalMs{20};
         bool     isOpen{false};
         uint32_t openedAtMs{0};
+    #if defined(ESP8266)
+        Servo    driver;
+    #endif
     };
 
     SmoothBarrierServo _entryServo;
@@ -104,18 +126,25 @@ private:
     bool     _buzzerActive{false};
     uint32_t _lastBuzzerToggleMs{0};
     bool     _buzzerPinState{false};
+    bool     _buzzerTestRunning{false};
+    uint32_t _buzzerTestStartedMs{0};
 
     // Servo Test Bayrağı
     bool     _servoTestRunning{false};
     uint32_t _servoTestStartedMs{0};
 
-    // NFC Simülasyon bayrağı
+    // NFC Simülasyon ve tekrar okuma koruması (Cooldown)
     bool     _simulatedNfcCardRead{false};
-    char     _simulatedCardUid[16]{0};
+    char     _simulatedCardUid[24]{0};
+    char     _lastReadUid[24]{0};
+    uint32_t _lastReadUidMs{0};
 
-    // OLED ekran tazeleme zamanlayıcısı
+    // OLED ekran tazeleme zamanlayıcısı ve geçici öncelikli uyarı mesajı
     uint32_t _lastDisplayUpdateMs{0};
     bool     _flashToggle{false};
+    char     _customDisplayMsg[24]{0};
+    uint32_t _customDisplayUntilMs{0};
+    bool     _hasCustomDisplayMsg{false};
 
 #if ENABLE_RC522_RFID
     MFRC522 _mfrc522{PIN_RC522_SS, PIN_RC522_RST};
@@ -126,9 +155,18 @@ private:
     bool             _oledFound{false};
 #endif
 
+#if ENABLE_WS2812_LEDS
+    Adafruit_NeoPixel _strip{WS2812_LED_COUNT, PIN_WS2812, NEO_GRB + NEO_KHZ800};
+    uint32_t          _lastLedColors[WS2812_LED_COUNT]{0};
+    bool              _ledDirty{false};
+#endif
+
     // Dahili metodlar
     void _readSensors(uint32_t nowMs);
     void _handleSerialCommands();
+    void _attachServo(SmoothBarrierServo& servo);
+    void _writeServoAngle(SmoothBarrierServo& servo, int angle);
+    void _stepBarrierServo(SmoothBarrierServo& servo, uint32_t nowMs);
     void _updateBarriers(uint32_t nowMs);
     void _updateBuzzer(uint32_t nowMs);
     uint8_t _getSlotPin(uint8_t slotId) const;

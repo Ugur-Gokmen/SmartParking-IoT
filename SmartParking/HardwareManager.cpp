@@ -11,11 +11,13 @@ HardwareManager::HardwareManager() {
     }
 
     _entryServo.pin = PIN_SERVO_ENTRY;
+    _entryServo.ledcChannel = 0;
     _entryServo.currentAngle = SERVO_BARRIER_CLOSED_ANGLE;
     _entryServo.targetAngle = SERVO_BARRIER_CLOSED_ANGLE;
     _entryServo.stepIntervalMs = 25; // 25ms'de bir 2 derece yumuşak iniş
 
     _exitServo.pin = PIN_SERVO_EXIT;
+    _exitServo.ledcChannel = 1;
     _exitServo.currentAngle = SERVO_BARRIER_CLOSED_ANGLE;
     _exitServo.targetAngle = SERVO_BARRIER_CLOSED_ANGLE;
     _exitServo.stepIntervalMs = 25;
@@ -30,11 +32,22 @@ void HardwareManager::init() {
 
     // 2. Buzzer pini
     pinMode(PIN_BUZZER, OUTPUT);
-    digitalWrite(PIN_BUZZER, LOW);
+    digitalWrite(PIN_BUZZER, BUZZER_INACTIVE_LEVEL);
 
-    // 3. Bariyer servo pinleri (Giriş / Çıkış)
-    pinMode(PIN_SERVO_ENTRY, OUTPUT);
-    pinMode(PIN_SERVO_EXIT, OUTPUT);
+    // 2b. WS2812 8'li LED Tabela (Her slota 2 LED)
+#if ENABLE_WS2812_LEDS
+    _strip.begin();
+    _strip.setBrightness(WS2812_BRIGHTNESS);
+    _strip.clear();
+    _strip.show();
+    Serial.println(F("[DONANIM] 8'li WS2812 LED Tabela Baslatildi (GPIO 16)."));
+#endif
+
+    // 3. Bariyer servo sürücüleri (Giriş / Çıkış - 50 Hz PWM)
+    _attachServo(_entryServo);
+    _attachServo(_exitServo);
+    _writeServoAngle(_entryServo, _entryServo.currentAngle);
+    _writeServoAngle(_exitServo, _exitServo.currentAngle);
 
     // 4. Gerçek RC522 SPI RFID Okuyucu Başlatma
 #if ENABLE_RC522_RFID
@@ -126,20 +139,62 @@ int HardwareManager::getExitBarrierAngle() const {
 }
 
 void HardwareManager::setWrongParkBuzzer(bool active, uint32_t nowMs) {
+    (void)nowMs;
+    if (_buzzerTestRunning && !active) {
+        return; // BUZZER_TEST surerken disaridan kapatmayi yoksay
+    }
     if (_buzzerActive != active) {
         _buzzerActive = active;
         if (!active) {
-            digitalWrite(PIN_BUZZER, LOW);
+            digitalWrite(PIN_BUZZER, BUZZER_INACTIVE_LEVEL);
             _buzzerPinState = false;
+        } else {
+            _lastBuzzerToggleMs = 0; // Ilk bip hemen baslasin
         }
     }
 }
 
 void HardwareManager::updateSlotLed(uint8_t slotId, SlotStatus status, uint32_t nowMs) {
-    // WS2812 şerit veya standart LED'ler takıldığında burası doğrudan pin kontrolü yapacak.
+#if ENABLE_WS2812_LEDS
+    if (slotId < 1 || slotId > TOTAL_SLOTS) return;
+
+    uint32_t color = 0;
+    switch (status) {
+        case SlotStatus::BOS:
+            color = _strip.Color(0, 255, 0);   // Yeşil
+            break;
+        case SlotStatus::REZERVE:
+            color = _strip.Color(255, 160, 0); // Sarı
+            break;
+        case SlotStatus::DOLU:
+            color = _strip.Color(255, 0, 0);   // Kırmızı
+            break;
+        case SlotStatus::YANLIS_PARK:
+            color = ((nowMs / 250) % 2 == 0)
+                ? _strip.Color(255, 0, 0)
+                : _strip.Color(255, 180, 0);
+            break;
+    }
+
+    uint8_t startIdx = (slotId - 1) * WS2812_LEDS_PER_SLOT;
+    for (uint8_t offset = 0; offset < WS2812_LEDS_PER_SLOT; offset++) {
+        uint8_t idx = startIdx + offset;
+        if (idx < WS2812_LED_COUNT && _lastLedColors[idx] != color) {
+            _lastLedColors[idx] = color;
+            _strip.setPixelColor(idx, color);
+            _ledDirty = true;
+        }
+    }
+
+    if (slotId == TOTAL_SLOTS && _ledDirty) {
+        _strip.show();
+        _ledDirty = false;
+    }
+#else
     (void)slotId;
     (void)status;
     (void)nowMs;
+#endif
 }
 
 void HardwareManager::updateDisplay(uint8_t freeSlots, bool wrongParkAlert, const SlotData* slots, bool isApMode, const char* customMessage) {
@@ -147,8 +202,21 @@ void HardwareManager::updateDisplay(uint8_t freeSlots, bool wrongParkAlert, cons
     if (!_oledFound) return;
 
     uint32_t now = millis();
-    // Ekranı 300 ms'de bir güncelle (Göz kırpma / titreme olmadan stabil çizim)
-    if (now - _lastDisplayUpdateMs < 300 && !wrongParkAlert) {
+    bool newCustom = (customMessage != nullptr && customMessage[0] != '\0');
+    if (newCustom) {
+        strncpy(_customDisplayMsg, customMessage, sizeof(_customDisplayMsg) - 1);
+        _customDisplayMsg[sizeof(_customDisplayMsg) - 1] = '\0';
+        _customDisplayUntilMs = now + 2500;
+        _hasCustomDisplayMsg = true;
+    }
+
+    if (_hasCustomDisplayMsg && (int32_t)(_customDisplayUntilMs - now) <= 0) {
+        _hasCustomDisplayMsg = false;
+        _customDisplayMsg[0] = '\0';
+    }
+
+    // Ekranı 300 ms'de bir güncelle; yeni özel mesaj veya yanlış park anında hemen çiz
+    if (!newCustom && !wrongParkAlert && (now - _lastDisplayUpdateMs < 300)) {
         return;
     }
     _lastDisplayUpdateMs = now;
@@ -186,11 +254,11 @@ void HardwareManager::updateDisplay(uint8_t freeSlots, bool wrongParkAlert, cons
     _display.print(isApMode ? F("[AP]") : F("[WF]"));
     _display.drawLine(0, 10, OLED_SCREEN_WIDTH, 10, SSD1306_WHITE);
 
-    // 3. Orta Gövde - Büyük Font Durum Metni
-    if (customMessage) {
+    // 3. Orta Gövde - Büyük Font Durum Metni veya Öncelikli Uyarı
+    if (_hasCustomDisplayMsg) {
         _display.setTextSize(1);
-        _display.setCursor(10, 24);
-        _display.print(customMessage);
+        _display.setCursor(6, 26);
+        _display.print(_customDisplayMsg);
     } else if (freeSlots == 0) {
         _display.setTextSize(2);
         _display.setCursor(6, 20);
@@ -254,19 +322,40 @@ bool HardwareManager::checkNfcSwipe(char* outUid, size_t maxLen) {
         return true;
     }
 
-    // 2. Gerçek RC522 SPI Okuyucu Kontrolü
+    // 2. Gerçek RC522 SPI Okuyucu Kontrolü (4 ve 7 bayt UID + 2 sn tekrar okuma koruması)
 #if ENABLE_RC522_RFID
     if (_mfrc522.PICC_IsNewCardPresent() && _mfrc522.PICC_ReadCardSerial()) {
-        if (outUid && maxLen >= 12) {
-            snprintf(outUid, maxLen, "%02X %02X %02X %02X",
-                     _mfrc522.uid.uidByte[0], _mfrc522.uid.uidByte[1],
-                     _mfrc522.uid.uidByte[2], _mfrc522.uid.uidByte[3]);
+        char uidBuf[24]{0};
+        uint8_t byteCount = _mfrc522.uid.size;
+        if (byteCount > 7) byteCount = 7;
+
+        size_t pos = 0;
+        for (uint8_t i = 0; i < byteCount; i++) {
+            int n = snprintf(uidBuf + pos, sizeof(uidBuf) - pos, "%s%02X",
+                             (i > 0) ? " " : "", _mfrc522.uid.uidByte[i]);
+            if (n < 0 || pos + (size_t)n >= sizeof(uidBuf)) break;
+            pos += (size_t)n;
         }
+
         _mfrc522.PICC_HaltA();
         _mfrc522.PCD_StopCrypto1();
 
+        uint32_t now = millis();
+        if (strcmp(uidBuf, _lastReadUid) == 0 && (now - _lastReadUidMs < 2000)) {
+            return false; // Aynı kart 2 saniye içinde tekrar okunursa yoksay
+        }
+
+        strncpy(_lastReadUid, uidBuf, sizeof(_lastReadUid) - 1);
+        _lastReadUid[sizeof(_lastReadUid) - 1] = '\0';
+        _lastReadUidMs = now;
+
+        if (outUid && maxLen > 0) {
+            strncpy(outUid, uidBuf, maxLen - 1);
+            outUid[maxLen - 1] = '\0';
+        }
+
         Serial.print(F("[RC522 OKUNDU] Fiziksel NFC Kart UID: "));
-        Serial.println(outUid);
+        Serial.println(uidBuf);
         return true;
     }
 #endif
@@ -316,14 +405,14 @@ void HardwareManager::_readSensors(uint32_t nowMs) {
             _debounces[i].rawState = reading;
         }
 
-        // Eğer değer belirlenen süre boyunca (2 sn) kararlı kaldıysa durumu onayla
+        // Eğer değer belirlenen süre boyunca kararlı kaldıysa durumu onayla
         if ((nowMs - _debounces[i].lastDebounceTime) >= DEFAULT_DEBOUNCE_DELAY_MS) {
             if (reading != _debounces[i].stableState) {
                 _debounces[i].stableState = reading;
                 bool isOccupied = (reading == SENSOR_TRIGGERED_LEVEL);
                 Serial.print(F("[SENSOR FILTRESI] Slot "));
                 Serial.print(i + 1);
-                Serial.print(F(" 2 sn kararlilikla algilandi: "));
+                Serial.print(F(" kararlilikla algilandi: "));
                 Serial.println(isOccupied ? F("DOLU (GND Baglandi)") : F("BOS"));
             }
         }
@@ -361,7 +450,8 @@ void HardwareManager::_handleSerialCommands() {
         } else if (cmd == "CARD" || cmd == "NFC") {
             _simulatedNfcCardRead = true;
             strncpy(_simulatedCardUid, AUTHORIZED_NFC_UID_DEMO, sizeof(_simulatedCardUid) - 1);
-            Serial.println(F("[SERI SIMULASYON] Gecerli NFC Kart okutuldu! UID: ") + String(AUTHORIZED_NFC_UID_DEMO));
+            Serial.print(F("[SERI SIMULASYON] Gecerli NFC Kart okutuldu! UID: "));
+            Serial.println(AUTHORIZED_NFC_UID_DEMO);
         } else if (cmd == "RESET") {
             for (uint8_t i = 0; i < TOTAL_SLOTS; i++) {
                 _debounces[i].forceSimulatedState = false;
@@ -377,15 +467,18 @@ void HardwareManager::_handleSerialCommands() {
             }
             Serial.println(F("--------------------------------\n"));
         } else if (cmd == "SERVO_TEST") {
+            uint32_t now = millis();
             _servoTestRunning = true;
-            _servoTestStartedMs = millis();
-            setEntryBarrier(true, millis());
-            setExitBarrier(true, millis());
-            Serial.println(F("[KALIBRASYON] Giris ve Cikis Servolari 90 dereceye acildi! 3.5 sn sonra yumusak sekilde kapanacak."));
+            _servoTestStartedMs = now;
+            setEntryBarrier(true, now);
+            setExitBarrier(true, now);
+            Serial.println(F("[KALIBRASYON] Giris ve Cikis Servolari 90 dereceye aciliyor! 3.5 sn sonra yumusak sekilde kapanacak."));
         } else if (cmd == "BUZZER_TEST") {
+            uint32_t now = millis();
+            _buzzerTestRunning = true;
+            _buzzerTestStartedMs = now;
             Serial.println(F("[KALIBRASYON] Buzzer 1.5 saniye test ediliyor..."));
-            setWrongParkBuzzer(true, millis());
-            // 1.5 sn sonra kapatmak için zamanlayıcı aç
+            setWrongParkBuzzer(true, now);
         } else if (cmd.startsWith("ADD_CARD ")) {
             String args = cmd.substring(9);
             args.trim();
@@ -444,6 +537,61 @@ void HardwareManager::_handleSerialCommands() {
     }
 }
 
+void HardwareManager::_attachServo(SmoothBarrierServo& servo) {
+#if defined(ESP8266)
+    servo.driver.attach(servo.pin, 544, 2400);
+#elif defined(ESP32)
+    #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+    ledcAttach(servo.pin, 50, 14);
+    #else
+    ledcSetup(servo.ledcChannel, 50, 14);
+    ledcAttachPin(servo.pin, servo.ledcChannel);
+    #endif
+#endif
+}
+
+void HardwareManager::_writeServoAngle(SmoothBarrierServo& servo, int angle) {
+    if (angle < 0) angle = 0;
+    if (angle > 180) angle = 180;
+
+#if defined(ESP8266)
+    servo.driver.write(angle);
+#elif defined(ESP32)
+    // 50 Hz (20.000 us) periyot ve 14-bit (16384) cozunurluk ile SG90 (544-2400 us) PWM
+    uint32_t pulseUs = 544UL + (static_cast<uint32_t>(angle) * (2400UL - 544UL)) / 180UL;
+    uint32_t duty = (pulseUs * 16384UL) / 20000UL;
+    #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+    ledcWrite(servo.pin, duty);
+    #else
+    ledcWrite(servo.ledcChannel, duty);
+    #endif
+#endif
+}
+
+void HardwareManager::_stepBarrierServo(SmoothBarrierServo& servo, uint32_t nowMs) {
+    if (servo.isOpen && (nowMs - servo.openedAtMs >= BARRIER_HOLD_OPEN_MS)) {
+        servo.isOpen = false;
+        servo.targetAngle = SERVO_BARRIER_CLOSED_ANGLE;
+        Serial.println(servo.pin == PIN_SERVO_ENTRY
+            ? F("[DONANIM] >> Giris Bariyeri KAPANIYOR (Guvenli Adim Adim -> 0 derece)")
+            : F("[DONANIM] >> Cikis Bariyeri KAPANIYOR (Guvenli Adim Adim -> 0 derece)"));
+    }
+
+    if (servo.currentAngle != servo.targetAngle) {
+        if (nowMs - servo.lastStepMs >= servo.stepIntervalMs) {
+            servo.lastStepMs = nowMs;
+            if (servo.currentAngle < servo.targetAngle) {
+                servo.currentAngle += 3; // Açılırken seri
+                if (servo.currentAngle > servo.targetAngle) servo.currentAngle = servo.targetAngle;
+            } else {
+                servo.currentAngle -= 2; // Kapanırken yumuşak & güvenli
+                if (servo.currentAngle < servo.targetAngle) servo.currentAngle = servo.targetAngle;
+            }
+            _writeServoAngle(servo, servo.currentAngle);
+        }
+    }
+}
+
 void HardwareManager::_updateBarriers(uint32_t nowMs) {
     // Servo Test zaman aşımı kontrolü
     if (_servoTestRunning && (nowMs - _servoTestStartedMs >= 3500)) {
@@ -453,42 +601,20 @@ void HardwareManager::_updateBarriers(uint32_t nowMs) {
         Serial.println(F("[KALIBRASYON] Servo testi tamamlandi, bariyerler kapandi."));
     }
 
-    // 1. Giriş Bariyeri Otomatik Kapanma & Yumuşak Sürüş
-    if (_entryServo.isOpen && (nowMs - _entryServo.openedAtMs >= BARRIER_HOLD_OPEN_MS)) {
-        setEntryBarrier(false, nowMs);
-    }
-    if (_entryServo.currentAngle != _entryServo.targetAngle) {
-        if (nowMs - _entryServo.lastStepMs >= _entryServo.stepIntervalMs) {
-            _entryServo.lastStepMs = nowMs;
-            if (_entryServo.currentAngle < _entryServo.targetAngle) {
-                _entryServo.currentAngle += 3; // Açılırken seri
-                if (_entryServo.currentAngle > _entryServo.targetAngle) _entryServo.currentAngle = _entryServo.targetAngle;
-            } else {
-                _entryServo.currentAngle -= 2; // Kapanırken yumuşak & güvenli
-                if (_entryServo.currentAngle < _entryServo.targetAngle) _entryServo.currentAngle = _entryServo.targetAngle;
-            }
-        }
-    }
-
-    // 2. Çıkış Bariyeri Otomatik Kapanma & Yumuşak Sürüş
-    if (_exitServo.isOpen && (nowMs - _exitServo.openedAtMs >= BARRIER_HOLD_OPEN_MS)) {
-        setExitBarrier(false, nowMs);
-    }
-    if (_exitServo.currentAngle != _exitServo.targetAngle) {
-        if (nowMs - _exitServo.lastStepMs >= _exitServo.stepIntervalMs) {
-            _exitServo.lastStepMs = nowMs;
-            if (_exitServo.currentAngle < _exitServo.targetAngle) {
-                _exitServo.currentAngle += 3;
-                if (_exitServo.currentAngle > _exitServo.targetAngle) _exitServo.currentAngle = _exitServo.targetAngle;
-            } else {
-                _exitServo.currentAngle -= 2;
-                if (_exitServo.currentAngle < _exitServo.targetAngle) _exitServo.currentAngle = _exitServo.targetAngle;
-            }
-        }
-    }
+    _stepBarrierServo(_entryServo, nowMs);
+    _stepBarrierServo(_exitServo, nowMs);
 }
 
 void HardwareManager::_updateBuzzer(uint32_t nowMs) {
+    if (_buzzerTestRunning && (nowMs - _buzzerTestStartedMs >= 1500)) {
+        _buzzerTestRunning = false;
+        _buzzerActive = false;
+        _buzzerPinState = false;
+        digitalWrite(PIN_BUZZER, BUZZER_INACTIVE_LEVEL);
+        Serial.println(F("[KALIBRASYON] Buzzer testi tamamlandi."));
+        return;
+    }
+
     if (!_buzzerActive) {
         return;
     }
@@ -497,7 +623,7 @@ void HardwareManager::_updateBuzzer(uint32_t nowMs) {
     if (nowMs - _lastBuzzerToggleMs >= 250) {
         _lastBuzzerToggleMs = nowMs;
         _buzzerPinState = !_buzzerPinState;
-        digitalWrite(PIN_BUZZER, _buzzerPinState ? HIGH : LOW);
+        digitalWrite(PIN_BUZZER, _buzzerPinState ? BUZZER_ACTIVE_LEVEL : BUZZER_INACTIVE_LEVEL);
     }
 }
 

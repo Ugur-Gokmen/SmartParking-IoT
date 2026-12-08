@@ -41,7 +41,9 @@ bool StorageManager::loadAll(GlobalParkingState* state) {
             String nameStr = _prefs.getString(kNm, "");
 
             strncpy(state->registeredCards[i].uid, uidStr.c_str(), sizeof(state->registeredCards[i].uid) - 1);
+            state->registeredCards[i].uid[sizeof(state->registeredCards[i].uid) - 1] = '\0';
             strncpy(state->registeredCards[i].ownerName, nameStr.c_str(), sizeof(state->registeredCards[i].ownerName) - 1);
+            state->registeredCards[i].ownerName[sizeof(state->registeredCards[i].ownerName) - 1] = '\0';
             state->registeredCards[i].assignedSlotId = 0; // Başlangıçta boş
         }
         _prefs.end();
@@ -118,6 +120,15 @@ bool StorageManager::saveCards(const GlobalParkingState& state) {
         _prefs.putString(kUid, state.registeredCards[i].uid);
         _prefs.putString(kNm, state.registeredCards[i].ownerName);
     }
+
+    // Silinen kartlardan kalan eski NVS anahtarlarını temizle
+    for (uint8_t i = state.registeredCardCount; i < MAX_REGISTERED_CARDS; i++) {
+        char kUid[16], kNm[16];
+        snprintf(kUid, sizeof(kUid), "c_uid_%u", i);
+        snprintf(kNm, sizeof(kNm), "c_nm_%u", i);
+        _prefs.remove(kUid);
+        _prefs.remove(kNm);
+    }
     _prefs.end();
     Serial.println(F("[HAFIZA] Kayitli kartlar NVS'e yazildi."));
     return true;
@@ -129,6 +140,9 @@ bool StorageManager::saveCards(const GlobalParkingState& state) {
     payload.cardCount = state.registeredCardCount;
     for (uint8_t i = 0; i < state.registeredCardCount; i++) {
         payload.cards[i] = state.registeredCards[i];
+    }
+    for (uint8_t i = state.registeredCardCount; i < MAX_REGISTERED_CARDS; i++) {
+        memset(&payload.cards[i], 0, sizeof(RegisteredCard));
     }
     EEPROM.put(0, payload);
     bool ok = EEPROM.commit();

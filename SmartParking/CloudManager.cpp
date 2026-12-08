@@ -12,7 +12,7 @@ constexpr uint32_t CLOUD_CHECK_MS     = 1000;   // saniyede bir "değişiklik va
 constexpr uint32_t CLOUD_MIN_GAP_MS   = 3000;   // başarılıysa en sık 3 sn'de bir gönder
 constexpr uint32_t CLOUD_RETRY_MS     = 15000;  // hata olduysa 15 sn bekle 
 constexpr uint32_t CLOUD_HEARTBEAT_MS = 30000;  // değişiklik olmasa da 30 sn'de bir "hayattayım"
-constexpr uint32_t CLOUD_CMD_POLL_MS  = 3000;   // 3 sn'de bir "komut var mı?" diye bak
+constexpr uint32_t CLOUD_CMD_POLL_MS  = 5000;   // 5 sn'de bir "komut var mı?" diye bak
 
 void CloudManager::init(GlobalParkingState* state, ParkingLogic* logic) {
     _state   = state;
@@ -21,7 +21,7 @@ void CloudManager::init(GlobalParkingState* state, ParkingLogic* logic) {
 
     _tls.setInsecure();      // sertifika doğrulaması yok
     _http.setReuse(true);
-    _http.setTimeout(4000);  // en fazla 4 sn cevap bekle
+    _http.setTimeout(2000);  // en fazla 2 sn cevap bekle (servoları bloklamasın)
 
     if (_enabled) Serial.println(F("[BULUT] Firebase etkin."));
     else          Serial.println(F("[BULUT] FIREBASE_HOST tanimli degil, bulut kapali."));
@@ -149,8 +149,9 @@ void CloudManager::_checkCommands(uint32_t nowMs) {
         mesaj = "Gecersiz slot numarasi";
     } else if (islem == "rezerve") {
         islemAdi = "rezerve";
-        ok = _logic->reserveSlot((uint8_t)slot, nowMs);
-        mesaj = ok ? "Rezervasyon basarili" : "Slot bos degil";
+        ReserveResult res = _logic->reserveSlotWithResult((uint8_t)slot, nowMs);
+        ok = (res == ReserveResult::OK);
+        mesaj = ParkingLogic::reserveResultToMessage(res);
     } else if (islem == "iptal") {
         islemAdi = "iptal";
         ok = _logic->cancelReservation((uint8_t)slot, nowMs);

@@ -139,6 +139,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .connect-box { display: none; background: var(--card-bg); border: 1px dashed var(--blue); border-radius: 12px; padding: 10px 12px; margin-bottom: 16px; font-size: 0.8rem; line-height: 1.7; color: var(--text-muted); }
     .connect-box b { color: var(--text); }
 
+    /* --- Bariyer durumu & rezervasyon kart seçici --- */
+    .barrier-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+    .barrier-pill { background: var(--card-bg); border: 1px solid #334155; border-radius: 10px; padding: 8px 10px; font-size: 0.78rem; display: flex; justify-content: space-between; align-items: center; }
+    .barrier-open { border-color: var(--green); color: var(--green); }
+    .reserve-bar { display: flex; align-items: center; gap: 8px; background: var(--card-bg); border: 1px solid #334155; border-radius: 10px; padding: 8px 10px; margin-bottom: 12px; font-size: 0.8rem; }
+    .reserve-bar select { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: var(--text); font-size: 0.8rem; }
+
   </style>
 </head>
 <body>
@@ -176,6 +183,26 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div class="stat-val" style="color:var(--red);" id="statWrongParks">0</div>
       <div class="stat-lbl">Yanlış Park</div>
     </div>
+  </div>
+
+  <!-- Bariyer Durumu -->
+  <div class="barrier-bar">
+    <div id="entryBarrierPill" class="barrier-pill">
+      <span>🚧 Giriş Bariyeri</span>
+      <b id="entryBarrierText">Kapalı</b>
+    </div>
+    <div id="exitBarrierPill" class="barrier-pill">
+      <span>🚧 Çıkış Bariyeri</span>
+      <b id="exitBarrierText">Kapalı</b>
+    </div>
+  </div>
+
+  <!-- Rezervasyon İçin Kart Seçimi -->
+  <div class="reserve-bar">
+    <span style="color:var(--text-muted); white-space:nowrap;">💳 Kart:</span>
+    <select id="reserveCardSelect">
+      <option value="">Otomatik (İlk Boş Kart)</option>
+    </select>
   </div>
 
   <!-- Slot Kartları -->
@@ -227,7 +254,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     </div>
     <div id="cardList" class="card-list"></div>
     <div class="custom-row">
-      <input id="cardUidInput" type="text" maxlength="15" placeholder="UID (ör. A1 B2 C3 D4)">
+      <input id="cardUidInput" type="text" maxlength="23" placeholder="UID (ör. A1 B2 C3 D4)">
       <input id="cardNameInput" type="text" maxlength="23" placeholder="Sahip adı">
       <button class="btn-save" onclick="addCard()">Ekle</button>
     </div>
@@ -301,6 +328,16 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           document.getElementById('statReservations').innerText = data.stats.reservations || 0;
           document.getElementById('statTimeouts').innerText = data.stats.timeouts || 0;
           document.getElementById('statWrongParks').innerText = data.stats.wrongParks || 0;
+        }
+
+        // Bariyer durumlarını güncelle
+        if (data.barrier) {
+          const entryPill = document.getElementById('entryBarrierPill');
+          const exitPill  = document.getElementById('exitBarrierPill');
+          document.getElementById('entryBarrierText').innerText = data.barrier.entry ? 'Açık (90°)' : 'Kapalı';
+          document.getElementById('exitBarrierText').innerText  = data.barrier.exit  ? 'Açık (90°)' : 'Kapalı';
+          entryPill.className = 'barrier-pill' + (data.barrier.entry ? ' barrier-open' : '');
+          exitPill.className  = 'barrier-pill' + (data.barrier.exit  ? ' barrier-open' : '');
         }
 
         // Slot kartlarını çiz
@@ -429,16 +466,21 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         document.getElementById('cardCount').innerText = `${data.count} / 8`;
 
         const list = document.getElementById('cardList');
+        const sel  = document.getElementById('reserveCardSelect');
+        const prevUid = sel ? sel.value : '';
+
         if (data.count === 0) {
           list.innerHTML = '<div style="color:var(--text-muted)">Kayıtlı kart yok.</div>';
+          if (sel) sel.innerHTML = '<option value="">Otomatik (Kayıtlı kart yok)</option>';
           return;
         }
 
         let html = '';
+        let selHtml = '<option value="">Otomatik (İlk Boş Kart)</option>';
         data.cards.forEach(c => {
           // assignedSlot 0 ise kart hiçbir rezervasyona bağlı değil
           const slotText = c.assignedSlot > 0 ? `Slot ${c.assignedSlot}` : 'Boşta';
-                    html += `
+          html += `
             <div class="card-item">
               <span><span class="card-uid">${escapeHtml(c.uid)}</span> · ${escapeHtml(c.owner)}</span>
               <div style="display:flex; align-items:center; gap:8px;">
@@ -446,8 +488,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
                 <button class="btn-del" onclick="deleteCard('${escapeHtml(c.uid)}')">Sil</button>
               </div>
             </div>`;
+          if (c.assignedSlot === 0) {
+            selHtml += `<option value="${escapeHtml(c.uid)}">${escapeHtml(c.uid)} · ${escapeHtml(c.owner)}</option>`;
+          }
         });
         list.innerHTML = html;
+        if (sel) {
+          sel.innerHTML = selHtml;
+          if ([...sel.options].some(o => o.value === prevUid)) sel.value = prevUid;
+        }
       } catch (e) {
         // ulaşılamazsa eski liste ekranda kalsın
       }
@@ -477,8 +526,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       const name = document.getElementById('cardNameInput').value.trim();
       const msg  = document.getElementById('cardMsg');
 
-      // Düzenli ifade (regex): sadece 0-9, A-F ve boşluk, 1 ile 15 karakter arası
-      if (!/^[0-9A-F ]{1,15}$/.test(uid)) {
+      // Düzenli ifade (regex): sadece 0-9, A-F ve boşluk, 1 ile 23 karakter arası (4 ve 7 bayt UID)
+      if (!/^[0-9A-F ]{1,23}$/.test(uid)) {
         msg.style.color = 'var(--red)';
         msg.innerText = 'UID sadece 0-9, A-F ve boşluk içerebilir.';
         return;
@@ -505,10 +554,14 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 
     async function reserveSlot(id) {
       try {
-        const res = await fetch(`/api/reserve?slot=${id}`, { method: 'POST' });
+        const cardUid = document.getElementById('reserveCardSelect')?.value || '';
+        let url = `/api/reserve?slot=${id}`;
+        if (cardUid) url += `&card=${encodeURIComponent(cardUid)}`;
+        const res = await fetch(url, { method: 'POST' });
         const data = await res.json();
         if (!data.success) alert(data.message);
         updateStatus();
+        loadCards();
       } catch (e) {
         alert('İşlem başarısız.');
       }
@@ -520,6 +573,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         const data = await res.json();
         if (!data.success) alert(data.message);
         updateStatus();
+        loadCards();
       } catch (e) {
         alert('İşlem başarısız.');
       }

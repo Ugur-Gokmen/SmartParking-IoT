@@ -45,7 +45,7 @@ private:
 
     SecureClient _tls;                // şifreli (HTTPS) bağlantı
     HTTPClient   _http;               // HTTP isteklerini kuran yardımcı
-    char         _body[1700];         // gönderilecek JSON için sabit tampon
+    char         _body[2300];         // gönderilecek JSON için sabit tampon
 
     bool _send(const char* path, const char* method, const char* json, String* response = nullptr);
     void _checkCommands(uint32_t nowMs);

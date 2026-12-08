@@ -9,20 +9,13 @@
  * Bu dosya hem NodeMCU (ESP8266) hem de ESP32 DevKit için pin eşlemelerini 
  * içerir. Kart türünü otomatik algılar (#ifdef ESP32 / #ifdef ESP8266).
  * 
- * Parçalar henüz gelmediği için SIMULATION_MODE aktif edilebilir.
- * Simülasyon modunda:
- *  - Slot pinleri dahili INPUT_PULLUP olarak açılır.
- *  - Breadboard üzerindeki jumper kabloyu GND'ye değdirdiğinizde o slot DOLU sayılır.
- *  - Seri monitörden "PARK 1", "LEAVE 1", "CARD OK" komutlarıyla da kontrol edilebilir.
+ * Fiziksel sensör pinleri dahili INPUT_PULLUP olarak açılır; aynı anda seri
+ * porttan ("PARK 1", "LEAVE 1", "CARD") veya web simülasyonundan da test edilebilir.
  */
 
 // ----------------------------------------------------------------------------
-// 1. ÇALIŞMA MODU VE DONANIM SÜRÜCÜ AYARLARI
+// 1. DONANIM SÜRÜCÜ AYARLARI
 // ----------------------------------------------------------------------------
-// 1: Jumper kablo veya seri port ile simülasyon (Parçalar gelmeden)
-// 0: Gerçek fiziksel sensörler, servolar ve RC522 aktif
-#define SIMULATION_MODE 1
-
 // Donanım Sürücüleri Etkinleştirme Bayrakları
 // ESP32'de gerçek OLED ve RC522 aktif; NodeMCU'da pin kısıtlaması nedeniyle simülasyon modunda çalışır
 #if defined(ESP32)
@@ -79,6 +72,7 @@ constexpr uint32_t SERIAL_BAUD_RATE = 115200;
     #define PIN_SERVO_EXIT      26 // GPIO 26 - Çıkış Bariyeri SG90
 
     #define PIN_BUZZER          27 // GPIO 27 - Aktif Buzzer
+    #define PIN_WS2812          16 // GPIO 16 - 8'li WS2812 Slot Durum Tabelasi (Her slota 2 LED)
 
     // I2C OLED (0.96")
     #define PIN_I2C_SDA         21 // Varsayılan ESP32 I2C SDA
@@ -112,6 +106,16 @@ constexpr uint32_t NFC_AUTH_HOLD_TIMEOUT_MS = 15000;
 // Sensör lojik seviyesi (Mikroswitch veya IR aktif olduğunda ne veriyor?)
 // Simülasyon modunda GND'ye değdirildiğinde LOW okunur (ACTIVE_LOW).
 constexpr uint8_t SENSOR_TRIGGERED_LEVEL = LOW;
+
+// Buzzer tetikleme seviyesi:
+// Kart uzerinde "Low Level Trigger" yaziyorsa LOW, "High Level" ise HIGH yapin.
+constexpr uint8_t BUZZER_ACTIVE_LEVEL   = LOW;
+constexpr uint8_t BUZZER_INACTIVE_LEVEL = (BUZZER_ACTIVE_LEVEL == LOW) ? HIGH : LOW;
+
+// WS2812 8'li LED Tabela Ayarlari (4 Slot x 2 LED)
+constexpr uint8_t WS2812_LED_COUNT      = 8;
+constexpr uint8_t WS2812_LEDS_PER_SLOT  = 2;
+constexpr uint8_t WS2812_BRIGHTNESS     = 50; // 0-255 (ESP32 guc tuketimini dusuk tutar)
 
 // Kayıtlı Demo NFC Kart UID'leri
 // Kart 1 -> Slot 1 eşleşmesi, Kart 2 -> Slot 2 eşleşmesi

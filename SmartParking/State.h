@@ -26,7 +26,7 @@ constexpr size_t MAX_EVENT_LOGS = 15;
 // Varsayılan zaman aşımı süreleri (Milisaniye)
 constexpr uint32_t DEFAULT_RESERVATION_TIMEOUT_DEMO_MS = 20000;  // Demo modu: 20 saniye
 constexpr uint32_t DEFAULT_RESERVATION_TIMEOUT_REAL_MS = 900000; // Gerçek mod: 15 dakika
-constexpr uint32_t DEFAULT_DEBOUNCE_DELAY_MS           = 2000;   // Kararlılık filtresi: 2 sn
+constexpr uint32_t DEFAULT_DEBOUNCE_DELAY_MS           = 300;    // Kararlılık filtresi: 300 ms
 
 // ----------------------------------------------------------------------------
 // 1. ENUM TANIMLARI
@@ -96,7 +96,7 @@ constexpr uint8_t MAX_REGISTERED_CARDS = 8;
  * @brief Dinamik NFC Kart Tanımı
  */
 struct RegisteredCard {
-    char    uid[16]{0};
+    char    uid[24]{0};        // 4 ve 7 bayt UID desteği (örn: "AA BB CC DD EE FF GG")
     char    ownerName[24]{0};
     uint8_t assignedSlotId{0}; // 0: Herhangi bir slota atanmamış
 };
@@ -109,7 +109,9 @@ struct SlotData {
     SlotStatus status{SlotStatus::BOS};
     uint32_t   reservedAtMs{0};       // Rezervasyonun yapıldığı millis() anı
     uint32_t   timeoutDurationMs{DEFAULT_RESERVATION_TIMEOUT_DEMO_MS}; // Bu slot için aktif zaman aşımı
-    char       assignedUid[16]{0};    // Bu slota atanan yetkili NFC Kart UID'si
+    char       assignedUid[24]{0};    // Bu slota atanan yetkili NFC Kart UID'si
+    bool       entryAuthorized{false}; // Rezerve kart bariyerden okutuldu mu?
+    uint32_t   authorizedAtMs{0};     // NFC onayının verildiği millis() anı
 
     /**
      * @brief Kalan rezervasyon süresini saniye cinsinden hesaplar

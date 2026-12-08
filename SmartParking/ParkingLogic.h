@@ -17,6 +17,15 @@ class StorageManager;
  * Kesinlikle bloklayıcı delay() içermez, tamamen millis() tabanlıdır.
  */
 
+enum class ReserveResult : uint8_t {
+    OK = 0,
+    INVALID_SLOT,
+    SLOT_NOT_FREE,
+    CARD_BUSY,
+    CARD_NOT_FOUND,
+    NO_FREE_CARD
+};
+
 class ParkingLogic {
 public:
     ParkingLogic();
@@ -30,7 +39,11 @@ public:
     // ------------------------------------------------------------------------
     // API VE ETKİLEŞİM İŞLEYİCİLERİ
     // ------------------------------------------------------------------------
-    bool reserveSlot(uint8_t slotId, uint32_t nowMs, const char* assignedCardUid = nullptr);
+    ReserveResult reserveSlotWithResult(uint8_t slotId, uint32_t nowMs, const char* assignedCardUid = nullptr);
+    bool reserveSlot(uint8_t slotId, uint32_t nowMs, const char* assignedCardUid = nullptr) {
+        return reserveSlotWithResult(slotId, nowMs, assignedCardUid) == ReserveResult::OK;
+    }
+    static const char* reserveResultToMessage(ReserveResult res);
     bool cancelReservation(uint8_t slotId, uint32_t nowMs);
     void updateConfig(uint32_t timeoutSeconds, bool demoMode);
     bool registerCard(const char* uid, const char* ownerName);
@@ -44,11 +57,8 @@ private:
     HardwareManager*    _hw{nullptr};
     StorageManager*     _storage{nullptr};
 
-    // NFC ile giriş yapmış ve park etmeyi bekleyen rezerve slot ID'si (1..4, 0 ise yok)
-    uint8_t             _authorizedPendingSlot{0};
-    uint32_t            _authorizedPendingAtMs{0};
-
     // Dahili Durum Makinesi adımları
+    void _releaseCardForSlot(uint8_t slotId);
     void _updateSlotStateMachine(uint8_t slotIndex, uint32_t nowMs);
     void _checkWrongParkAlarms(uint32_t nowMs);
     void _syncActuators(uint32_t nowMs);
