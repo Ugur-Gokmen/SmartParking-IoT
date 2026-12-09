@@ -215,13 +215,41 @@ void HardwareManager::updateDisplay(uint8_t freeSlots, bool wrongParkAlert, cons
         _customDisplayMsg[0] = '\0';
     }
 
-    // Ekranı 300 ms'de bir güncelle; yeni özel mesaj veya yanlış park anında hemen çiz
-    if (!newCustom && !wrongParkAlert && (now - _lastDisplayUpdateMs < 300)) {
+    // Ekranı 300 ms'de bir güncelle; yeni özel mesaj, test veya yanlış park anında hemen çiz
+    if (!newCustom && !wrongParkAlert && !_oledTestRunning && (now - _lastDisplayUpdateMs < 300)) {
         return;
     }
     _lastDisplayUpdateMs = now;
 
     _display.clearDisplay();
+
+    // 0. Durum: OLED_TEST (3 saniyelik çerçeve + piksel testi)
+    if (_oledTestRunning) {
+        uint32_t elapsed = now - _oledTestStartedMs;
+        if (elapsed < 1500) {
+            _display.drawRect(0, 0, OLED_SCREEN_WIDTH, OLED_SCREEN_HEIGHT, SSD1306_WHITE);
+            _display.setTextColor(SSD1306_WHITE);
+            _display.setTextSize(2);
+            _display.setCursor(10, 14);
+            _display.print(F("OLED TEST"));
+            _display.setTextSize(1);
+            _display.setCursor(18, 42);
+            _display.print(F("128x64 I2C 0x3C"));
+            _display.display();
+            return;
+        } else if (elapsed < 3000) {
+            _display.fillRect(0, 0, OLED_SCREEN_WIDTH, OLED_SCREEN_HEIGHT, SSD1306_WHITE);
+            _display.setTextColor(SSD1306_BLACK);
+            _display.setTextSize(2);
+            _display.setCursor(12, 24);
+            _display.print(F("PIKSEL OK"));
+            _display.display();
+            return;
+        } else {
+            _oledTestRunning = false;
+            Serial.println(F("[KALIBRASYON] OLED testi tamamlandi."));
+        }
+    }
 
     // 1. Durum: Yanlış Park Alarmı (Tam Ekran Yanıp Sönen Flaş Uyarısı)
     if (wrongParkAlert) {
@@ -497,6 +525,18 @@ void HardwareManager::_handleSerialCommands() {
             _buzzerTestStartedMs = now;
             Serial.println(F("[KALIBRASYON] Buzzer 1.5 saniye test ediliyor..."));
             setWrongParkBuzzer(true, now);
+        } else if (cmd == "OLED_TEST") {
+        #if ENABLE_OLED_DISPLAY
+            if (!_oledFound) {
+                Serial.println(F("[KALIBRASYON HATA] OLED ekran bulunamadi (GPIO 21/22 ve 0x3C adresini kontrol edin)."));
+            } else {
+                _oledTestRunning = true;
+                _oledTestStartedMs = millis();
+                Serial.println(F("[KALIBRASYON] OLED testi basladi (3 sn: Cerceve/Yazi -> Tam Piksel Testi)..."));
+            }
+        #else
+            Serial.println(F("[KALIBRASYON] Bu kartta OLED devre disi (Yalnizca ESP32'de aktif)."));
+        #endif
         } else if (cmd.startsWith("ADD_CARD ")) {
             String args = cmd.substring(9);
             args.trim();
@@ -548,6 +588,7 @@ void HardwareManager::_handleSerialCommands() {
             Serial.println(F("  SERVO_ENTRY             -> Yalnizca GIRIS servosunu test et"));
             Serial.println(F("  SERVO_EXIT              -> Yalnizca CIKIS servosunu test et"));
             Serial.println(F("  BUZZER_TEST             -> Buzzer aktif alarm sinyali testi"));
+            Serial.println(F("  OLED_TEST               -> OLED ekran yazi ve piksel testi (3 sn)"));
             Serial.println(F("  ADD_CARD <UID> [ISIM]   -> Hafizaya yeni NFC kart kaydet"));
             Serial.println(F("  DEL_CARD <UID>          -> Hafizadan NFC kart sil"));
             Serial.println(F("  STATUS                  -> Anlik fiziksel sensör durumlarini dök"));

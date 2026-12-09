@@ -148,6 +148,8 @@ private:
     char     _customDisplayMsg[24]{0};
     uint32_t _customDisplayUntilMs{0};
     bool     _hasCustomDisplayMsg{false};
+    bool     _oledTestRunning{false};
+    uint32_t _oledTestStartedMs{0};
 
 #if ENABLE_RC522_RFID
     MFRC522 _mfrc522{PIN_RC522_SS, PIN_RC522_RST};
