@@ -99,6 +99,7 @@ private:
     struct SmoothBarrierServo {
         uint8_t  pin{0};
         uint8_t  ledcChannel{0};
+        uint8_t  pwmBits{12};
         int      currentAngle{SERVO_BARRIER_CLOSED_ANGLE};
         int      targetAngle{SERVO_BARRIER_CLOSED_ANGLE};
         uint32_t lastStepMs{0};
@@ -129,8 +130,10 @@ private:
     bool     _buzzerTestRunning{false};
     uint32_t _buzzerTestStartedMs{0};
 
-    // Servo Test Bayrağı
+    // Servo Test Bayrakları
     bool     _servoTestRunning{false};
+    bool     _servoTestEntryOnly{false};
+    bool     _servoTestExitOnly{false};
     uint32_t _servoTestStartedMs{0};
 
     // NFC Simülasyon ve tekrar okuma koruması (Cooldown)

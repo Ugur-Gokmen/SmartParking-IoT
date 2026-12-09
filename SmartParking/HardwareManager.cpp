@@ -469,10 +469,28 @@ void HardwareManager::_handleSerialCommands() {
         } else if (cmd == "SERVO_TEST") {
             uint32_t now = millis();
             _servoTestRunning = true;
+            _servoTestEntryOnly = false;
+            _servoTestExitOnly = false;
             _servoTestStartedMs = now;
             setEntryBarrier(true, now);
             setExitBarrier(true, now);
             Serial.println(F("[KALIBRASYON] Giris ve Cikis Servolari 90 dereceye aciliyor! 3.5 sn sonra yumusak sekilde kapanacak."));
+        } else if (cmd == "SERVO_ENTRY") {
+            uint32_t now = millis();
+            _servoTestRunning = true;
+            _servoTestEntryOnly = true;
+            _servoTestExitOnly = false;
+            _servoTestStartedMs = now;
+            setEntryBarrier(true, now);
+            Serial.println(F("[KALIBRASYON] Yalnizca GIRIS servosu 90 dereceye aciliyor! 3.5 sn sonra kapanacak."));
+        } else if (cmd == "SERVO_EXIT") {
+            uint32_t now = millis();
+            _servoTestRunning = true;
+            _servoTestEntryOnly = false;
+            _servoTestExitOnly = true;
+            _servoTestStartedMs = now;
+            setExitBarrier(true, now);
+            Serial.println(F("[KALIBRASYON] Yalnizca CIKIS servosu 90 dereceye aciliyor! 3.5 sn sonra kapanacak."));
         } else if (cmd == "BUZZER_TEST") {
             uint32_t now = millis();
             _buzzerTestRunning = true;
@@ -526,7 +544,9 @@ void HardwareManager::_handleSerialCommands() {
             Serial.println(F("  PARK <1-4>              -> Belirtilen slotu DOLU simule et"));
             Serial.println(F("  LEAVE <1-4>             -> Belirtilen slotu BOS simule et"));
             Serial.println(F("  CARD                    -> Demo NFC kart okutulmus gibi davran"));
-            Serial.println(F("  SERVO_TEST              -> Bariyerleri 0 -> 90 -> 0 derece test et"));
+            Serial.println(F("  SERVO_TEST              -> Iki bariyeri 0 -> 90 -> 0 derece test et"));
+            Serial.println(F("  SERVO_ENTRY             -> Yalnizca GIRIS servosunu test et"));
+            Serial.println(F("  SERVO_EXIT              -> Yalnizca CIKIS servosunu test et"));
             Serial.println(F("  BUZZER_TEST             -> Buzzer aktif alarm sinyali testi"));
             Serial.println(F("  ADD_CARD <UID> [ISIM]   -> Hafizaya yeni NFC kart kaydet"));
             Serial.println(F("  DEL_CARD <UID>          -> Hafizadan NFC kart sil"));
@@ -542,10 +562,29 @@ void HardwareManager::_attachServo(SmoothBarrierServo& servo) {
     servo.driver.attach(servo.pin, 544, 2400);
 #elif defined(ESP32)
     #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
-    ledcAttach(servo.pin, 50, 14);
+    // 50 Hz'de 14-bit bazi LEDC saat boluculerinde basarisiz olabildigi icin 12-bit (yoksa 10-bit) kullan
+    servo.pwmBits = 12;
+    bool ok = ledcAttach(servo.pin, 50, servo.pwmBits);
+    if (!ok) {
+        servo.pwmBits = 10;
+        ok = ledcAttach(servo.pin, 50, servo.pwmBits);
+    }
+    Serial.print(F("[DONANIM] Servo GPIO "));
+    Serial.print(servo.pin);
+    if (ok) {
+        Serial.print(F(" LEDC PWM aktif (50Hz, "));
+        Serial.print(servo.pwmBits);
+        Serial.println(F("-bit)."));
+    } else {
+        Serial.println(F(" LEDC PWM BAGLANTI HATASI!"));
+    }
     #else
-    ledcSetup(servo.ledcChannel, 50, 14);
+    servo.pwmBits = 12;
+    ledcSetup(servo.ledcChannel, 50, servo.pwmBits);
     ledcAttachPin(servo.pin, servo.ledcChannel);
+    Serial.print(F("[DONANIM] Servo GPIO "));
+    Serial.print(servo.pin);
+    Serial.println(F(" LEDC v2 PWM aktif (50Hz, 12-bit)."));
     #endif
 #endif
 }
@@ -557,9 +596,10 @@ void HardwareManager::_writeServoAngle(SmoothBarrierServo& servo, int angle) {
 #if defined(ESP8266)
     servo.driver.write(angle);
 #elif defined(ESP32)
-    // 50 Hz (20.000 us) periyot ve 14-bit (16384) cozunurluk ile SG90 (544-2400 us) PWM
+    // 50 Hz (20.000 us) periyot ile SG90 (544-2400 us) PWM darbe genisligi
     uint32_t pulseUs = 544UL + (static_cast<uint32_t>(angle) * (2400UL - 544UL)) / 180UL;
-    uint32_t duty = (pulseUs * 16384UL) / 20000UL;
+    uint32_t maxCounts = (1UL << servo.pwmBits);
+    uint32_t duty = (pulseUs * maxCounts) / 20000UL;
     #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
     ledcWrite(servo.pin, duty);
     #else
@@ -596,8 +636,10 @@ void HardwareManager::_updateBarriers(uint32_t nowMs) {
     // Servo Test zaman aşımı kontrolü
     if (_servoTestRunning && (nowMs - _servoTestStartedMs >= 3500)) {
         _servoTestRunning = false;
-        setEntryBarrier(false, nowMs);
-        setExitBarrier(false, nowMs);
+        if (!_servoTestExitOnly)  setEntryBarrier(false, nowMs);
+        if (!_servoTestEntryOnly) setExitBarrier(false, nowMs);
+        _servoTestEntryOnly = false;
+        _servoTestExitOnly = false;
         Serial.println(F("[KALIBRASYON] Servo testi tamamlandi, bariyerler kapandi."));
     }
 
