@@ -182,6 +182,11 @@ void WebServerManager::_setupRoutes() {
         _handleApiInfo();
     });
 
+        // Panelden bariyeri elle açma
+    _server.on("/api/barrier", HTTP_POST, [this]() {
+        _handleApiBarrier();
+    });
+
     
     // Tarayıcı sekme simgesi için /favicon.ico ister. Simgemiz yok;
     // 204 (No Content = "içerik yok, sorun da yok") diyerek 404 hatasını önlüyoruz.
@@ -411,21 +416,25 @@ void WebServerManager::_handleApiInfo() {
     String ssid = _isApMode ? String(AP_SSID) : WiFi.SSID();
     String ip   = getIpAddress();
 
-    // RSSI = sinyal gücü (dBm). -50 çok iyi, -70 orta, -85 zayıf. AP modunda anlamsız.
+    // RSSI = sinyal gücü (dBm). AP modunda anlamsız.
     int rssi = _isApMode ? 0 : WiFi.RSSI();
 
-    char buf[256];   // küçük sabit tampon (String birleştirmekten daha güvenli)
+    // Bulut durumu: off = Firebase tanımlı değil, ok = son gönderim başarılı, err = başarısız
+    const char* cloud = !_cloud.isEnabled() ? "off" : (_cloud.lastSendOk() ? "ok" : "err");
+
+    char buf[320];   // küçük sabit tampon
     snprintf(buf, sizeof(buf),
         "{\"board\":\"%s\",\"mode\":\"%s\",\"ssid\":\"%s\",\"ip\":\"%s\","
-        "\"rssi\":%d,\"uptimeSec\":%lu,\"freeHeap\":%u,\"apPass\":\"%s\"}",
+        "\"rssi\":%d,\"uptimeSec\":%lu,\"freeHeap\":%u,\"apPass\":\"%s\",\"cloud\":\"%s\"}",
         board,
-        _isApMode ? "AP" : "STA",          // STA = bir ağa istemci olarak bağlı
+        _isApMode ? "AP" : "STA",
         ssid.c_str(),
         ip.c_str(),
         rssi,
-        (unsigned long)(millis() / 1000),   // açık kalma süresi (saniye)
-        (unsigned)ESP.getFreeHeap(),        // boş RAM (bayt)
-        _isApMode ? AP_PASS : "");          // AP şifresi (sadece AP modunda)
+        (unsigned long)(millis() / 1000),
+        (unsigned)ESP.getFreeHeap(),
+        _isApMode ? AP_PASS : "",
+        cloud);
 
     _sendJsonResponse(200, buf);
 }
@@ -508,4 +517,27 @@ void WebServerManager::_stopCaptivePortal() {
         _dns.stop();
         _dnsRunning = false;
     }
+}
+
+void WebServerManager::_handleApiBarrier() {
+    if (!_hw || !_server.hasArg("gate")) {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"'gate' parametresi eksik!\"}");
+        return;
+    }
+
+    String gate = _server.arg("gate");
+    uint32_t now = millis();
+
+    if (gate == "entry") {
+        _hw->setEntryBarrier(true, now);
+        if (_state) _state->logs.add(EventType::INFO, 0, "Panelden giris bariyeri acildi", now);
+    } else if (gate == "exit") {
+        _hw->setExitBarrier(true, now);
+        if (_state) _state->logs.add(EventType::INFO, 0, "Panelden cikis bariyeri acildi", now);
+    } else {
+        _sendJsonResponse(400, "{\"success\":false,\"message\":\"Gecersiz bariyer!\"}");
+        return;
+    }
+
+    _sendJsonResponse(200, "{\"success\":true,\"message\":\"Bariyer acildi.\"}");
 }

@@ -72,6 +72,7 @@ private:
     void _handleApiCardsDelete();
     void _handleApiSimulate();
     void _handleApiInfo();        // GET /api/info : cihaz ve bağlantı bilgisi
+    void _handleApiBarrier();     // POST /api/barrier?gate=entry|exit : bariyeri elle aç
     void _handleCorsPreflight();
 
     // CORS & JSON Yanıt Yardımcısı

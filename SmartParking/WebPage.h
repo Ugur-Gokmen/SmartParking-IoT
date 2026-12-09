@@ -143,8 +143,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .barrier-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
     .barrier-pill { background: var(--card-bg); border: 1px solid #334155; border-radius: 10px; padding: 8px 10px; font-size: 0.78rem; display: flex; justify-content: space-between; align-items: center; }
     .barrier-open { border-color: var(--green); color: var(--green); }
+    .btn-mini { background: #334155; color: white; padding: 3px 10px; font-size: 0.72rem; margin-left: 8px; }
     .reserve-bar { display: flex; align-items: center; gap: 8px; background: var(--card-bg); border: 1px solid #334155; border-radius: 10px; padding: 8px 10px; margin-bottom: 12px; font-size: 0.8rem; }
     .reserve-bar select { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: var(--text); font-size: 0.8rem; }
+
+    /* --- Doluluk grafiği --- */
+    .chart-box { background: var(--card-bg); border-radius: 12px; padding: 10px 12px; margin-bottom: 16px; }
+    .chart-head { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted); margin-bottom: 4px; }
 
   </style>
 </head>
@@ -185,15 +190,24 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     </div>
   </div>
 
+  <!-- Doluluk grafiği (son 5 dk) -->
+  <div class="chart-box">
+    <div class="chart-head"><span>📈 Doluluk (son 5 dk)</span><span id="chartNow">-</span></div>
+    <svg id="occChart" viewBox="0 0 300 60" preserveAspectRatio="none" style="width:100%; height:60px; display:block">
+      <line x1="0" y1="59" x2="300" y2="59" stroke="#334155" stroke-width="1"/>
+      <polyline id="occLine" fill="none" stroke="#3b82f6" stroke-width="2" points=""/>
+    </svg>
+  </div>
+
   <!-- Bariyer Durumu -->
   <div class="barrier-bar">
-    <div id="entryBarrierPill" class="barrier-pill">
+       <div id="entryBarrierPill" class="barrier-pill">
       <span>🚧 Giriş Bariyeri</span>
-      <b id="entryBarrierText">Kapalı</b>
+      <span><b id="entryBarrierText">Kapalı</b><button class="btn-mini" onclick="openBarrier('entry')">Aç</button></span>
     </div>
     <div id="exitBarrierPill" class="barrier-pill">
       <span>🚧 Çıkış Bariyeri</span>
-      <b id="exitBarrierText">Kapalı</b>
+      <span><b id="exitBarrierText">Kapalı</b><button class="btn-mini" onclick="openBarrier('exit')">Aç</button></span>
     </div>
   </div>
 
@@ -270,13 +284,50 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   <script>
     let isFetching = false;
 
-        let deviceInfo = '';   // /api/info'dan gelen özet yazı burada tutulur
+    let deviceInfo = '';   // /api/info'dan gelen özet yazı burada tutulur
+
+    // --- Doluluk grafiği ---
+    const occHistory = [];          // son ölçümler (dolu yer sayısı)
+    const OCC_MAX_POINTS = 200;     // 200 × 1,5 sn ≈ 5 dk
+    function updateChart(data) {
+      if (!data.totalSlots) return;
+      const occupied = data.totalSlots - data.freeSlots;
+      occHistory.push(occupied);
+      if (occHistory.length > OCC_MAX_POINTS) occHistory.shift();
+      const stepX = 300 / (OCC_MAX_POINTS - 1);
+      const startX = 300 - (occHistory.length - 1) * stepX;   // grafik sağdan sola dolar
+      const pts = occHistory.map((v, i) => {
+        const x = startX + i * stepX;
+        const y = 58 - (v / data.totalSlots) * 54;             // 0 dolu = alt, hepsi dolu = üst
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      document.getElementById('occLine').setAttribute('points', pts);
+      const pct = Math.round((occupied / data.totalSlots) * 100);
+      document.getElementById('chartNow').innerText = `${occupied} / ${data.totalSlots} dolu · %${pct}`;
+    }
+
+    let devUptimeMs = null;   // cihazın son bilinen açık kalma süresi (ms)
+    let devUptimeAt = 0;      // bu bilginin alındığı an (tarayıcı saati)
+
+    // Olay zamanını "3 dk önce" biçimine çevirir
+    function agoText(t) {
+      if (devUptimeMs === null) return Math.floor(t / 1000) + 's';   // bilgi yoksa eski biçim
+      const nowMs = devUptimeMs + (Date.now() - devUptimeAt);       // cihazın tahmini şimdiki zamanı
+      const s = Math.max(0, Math.floor((nowMs - t) / 1000));
+      if (s < 10) return 'şimdi';
+      if (s < 60) return s + ' sn önce';
+      const m = Math.floor(s / 60);
+      if (m < 60) return m + ' dk önce';
+      return Math.floor(m / 60) + ' sa önce';
+    }
 
     // Cihaz bilgisini çeker ve "NodeMCU · Wi-Fi: Sude123 · -55 dBm" gibi bir yazı hazırlar
     async function loadInfo() {
       try {
         const res = await fetch('/api/info');
         const i = await res.json();
+        devUptimeMs = i.uptimeSec * 1000;
+        devUptimeAt = Date.now();
         if (i.mode === 'AP') {
           deviceInfo = `${i.board} · AP modu (${i.ssid})`;
         } else {
@@ -294,6 +345,10 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         } else {
           box.style.display = 'none';   // normal modda gizle
         }
+
+                
+        if (i.cloud === 'ok')       deviceInfo += ' · ☁️ Firebase bağlı';
+        else if (i.cloud === 'err') deviceInfo += ' · ☁️ Bulut yok';
 
       } catch (e) {
         deviceInfo = '';   // hata olursa sessizce geç, ana panel çalışmaya devam etsin
@@ -346,6 +401,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         // Logları çiz
         renderLogs(data.logs);
         renderConfig(data);
+        updateChart(data);   // doluluk grafiğine yeni nokta ekle
 
         } catch (err) {
         document.getElementById('connectionStatus').innerText =
@@ -407,9 +463,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           <div class="log-item">
             <div>
               <span class="log-type">[${l.type}]</span>
-              <span>${l.msg}</span>
+              <span>${escapeHtml(l.msg)}</span>
             </div>
-            <span style="color:var(--text-muted); font-size:0.7rem;">${Math.floor(l.time / 1000)}s</span>
+            <span style="color:var(--text-muted); font-size:0.7rem;">${agoText(l.time)}</span>
           </div>
         `;
       });
@@ -552,6 +608,17 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     }
 
 
+    // Bariyeri elle açar (4 sn sonra kendiliğinden kapanır)
+    async function openBarrier(gate) {
+      try {
+        await fetch(`/api/barrier?gate=${gate}`, { method: 'POST' });
+        updateStatus();   // gösterge hemen "Açık" olsun
+      } catch (e) {
+        alert('Cihaza ulaşılamadı.');
+      }
+    }
+  
+
     async function reserveSlot(id) {
       try {
         const cardUid = document.getElementById('reserveCardSelect')?.value || '';
@@ -599,4 +666,3 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 </body>
 </html>
 )rawliteral";
-
