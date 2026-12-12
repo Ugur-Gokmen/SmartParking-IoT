@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartParking-IoT · 6 Aylık Analiz & Rapor Paneli</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --green: #10b981;
+      --blue: #3b82f6;
+      --cyan: #06b6d4;
+      --yellow: #f59e0b;
+      --red: #ef4444;
+      --purple: #8b5cf6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 20px; line-height: 1.5; }
+    .container { max-width: 1280px; margin: 0 auto; }
+
+    .topbar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 20px;
+    }
+    .topbar h1 { font-size: 1.45rem; font-weight: 800; letter-spacing: -0.02em; }
+    .subtitle { font-size: 0.85rem; color: var(--muted); margin-top: 2px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+    button, select, input[type="date"] {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 12px; font-size: 0.85rem; cursor: pointer;
+    }
+    button:hover { border-color: var(--blue); }
+    button.active { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+    .btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+
+    .status-strip {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 16px; margin-bottom: 18px;
+    }
+    .live-slots { display: flex; gap: 8px; flex-wrap: wrap; }
+    .slot-chip {
+      font-size: 0.78rem; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--card);
+    }
+    .s-0 { border-color: var(--green); color: var(--green); }
+    .s-1 { border-color: var(--yellow); color: var(--yellow); }
+    .s-2 { border-color: var(--red); color: var(--red); }
+    .s-3 { border-color: var(--red); background: rgba(239,68,68,0.18); color: #fca5a5; }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 20px; }
+    @media (max-width: 1080px) { .kpi-grid { grid-template-columns: repeat(3, 1fr); } }
+    @media (max-width: 600px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+
+    .kpi-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    }
+    .kpi-label { font-size: 0.76rem; color: var(--muted); }
+    .kpi-val { font-size: 1.55rem; font-weight: 800; margin-top: 4px; color: var(--blue); }
+    .kpi-sub { font-size: 0.72rem; color: var(--muted); margin-top: 4px; }
+
+    .grid-2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; margin-bottom: 16px; }
+    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 16px;
+    }
+    .panel-head {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px;
+    }
+    .panel-title { font-size: 1rem; font-weight: 700; }
+    .panel-note { font-size: 0.78rem; color: var(--muted); }
+
+    .chart-wrap { width: 100%; overflow-x: auto; }
+    svg.chart { width: 100%; height: auto; display: block; }
+
+    .dist-row { margin-bottom: 10px; }
+    .dist-head { display: flex; justify-content: space-between; font-size: 0.82rem; margin-bottom: 4px; }
+    .dist-track { height: 10px; background: #0f172a; border-radius: 999px; overflow: hidden; }
+    .dist-fill { height: 100%; border-radius: 999px; }
+
+    .table-wrap { max-height: 360px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { background: #0f172a; color: var(--muted); position: sticky; top: 0; font-weight: 600; }
+    tr:hover td { background: rgba(59, 130, 246, 0.08); }
+
+    .tag { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; }
+    .t-PARK_EDILDI { background: rgba(16,185,129,0.2); color: #34d399; }
+    .t-REZERVE { background: rgba(245,158,11,0.2); color: #fbbf24; }
+    .t-CIKIS_YAPILDI { background: rgba(59,130,246,0.2); color: #60a5fa; }
+    .t-YANLIS_PARK { background: rgba(239,68,68,0.25); color: #f87171; }
+    .t-ZAMAN_ASIMI { background: rgba(139,92,246,0.25); color: #c4b5fd; }
+    .t-IPTAL { background: rgba(148,163,184,0.2); color: #cbd5e1; }
+    .t-GIRIS_RET { background: rgba(225,29,72,0.25); color: #fb7185; }
+    .t-GIRIS_ONAY { background: rgba(6,182,212,0.2); color: #22d3ee; }
+    .t-BILGI { background: rgba(148,163,184,0.15); color: #94a3b8; }
+
+    .err-box {
+      display: none; background: rgba(239,68,68,0.15); border: 1px solid var(--red);
+      color: #fecaca; padding: 12px; border-radius: 10px; margin-bottom: 16px; font-size: 0.86rem;
+    }
+    .tooltip {
+      position: fixed; pointer-events: none; display: none; z-index: 99;
+      background: #020617; color: #f8fafc; border: 1px solid var(--blue);
+      padding: 8px 10px; border-radius: 8px; font-size: 0.78rem; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+
+    @media print {
+      body { background: #fff; color: #0f172a; padding: 10px; }
+      .actions, .no-print { display: none !important; }
+      .panel, .kpi-card, .status-strip { background: #fff; border-color: #cbd5e1; }
+      .kpi-label, .panel-note, .subtitle { color: #475569; }
+      th { background: #f1f5f9; color: #0f172a; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div>
+        <h1>🚗 Akıllı Otopark · 6 Aylık IoT Analiz & Rapor Paneli</h1>
+        <div class="subtitle" id="periodSubtitle">Firebase Realtime Database üzerinden veriler yükleniyor...</div>
+      </div>
+      <div class="actions">
+        <button class="btn-primary" onclick="loadAll()">🔄 Verileri Yenile</button>
+        <button onclick="window.print()">🖨️ Yazdır / PDF Rapor</button>
+      </div>
+    </div>
+
+    <div id="errorBox" class="err-box"></div>
+
+    <!-- Canlı ESP32 Durumu -->
+    <div class="status-strip">
+      <div>
+        <strong style="font-size:0.9rem;">📡 Canlı Cihaz Durumu (<code>/otopark/durum</code>)</strong>
+        <div id="liveMeta" style="font-size:0.78rem; color:var(--muted); margin-top:2px;">Bağlanıyor...</div>
+      </div>
+      <div class="live-slots" id="liveSlots"></div>
+    </div>
+
+    <!-- 6 Aylık KPI Özeti -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Toplam Park (6 Ay)</div>
+        <div class="kpi-val" style="color:var(--green);" id="kpiParked">-</div>
+        <div class="kpi-sub" id="kpiDays">-</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Toplam Rezervasyon</div>
+        <div class="kpi-val" style="color:var(--yellow);" id="kpiRes">-</div>
+        <div class="kpi-sub" id="kpiResRate">-</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Ortalama Doluluk</div>
+        <div class="kpi-val" style="color:var(--blue);" id="kpiOcc">-</div>
+        <div class="kpi-sub" id="kpiPeak">-</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Ortalama Kalış Süresi</div>
+        <div class="kpi-val" style="color:var(--cyan);" id="kpiStay">-</div>
+        <div class="kpi-sub">Araç başı süre</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Zaman Aşımı / İptal</div>
+        <div class="kpi-val" style="color:var(--purple);" id="kpiTimeout">-</div>
+        <div class="kpi-sub" id="kpiCancelSub">-</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Yanlış Park / Red</div>
+        <div class="kpi-val" style="color:var(--red);" id="kpiWrong">-</div>
+        <div class="kpi-sub" id="kpiDeniedSub">-</div>
+      </div>
+    </div>
+
+    <!-- Aylık Karşılaştırma + Olay Dağılımı -->
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">📊 Aylık Park Sayısı ve Ortalama Doluluk (Haziran – Aralık)</div>
+            <div class="panel-note">Yaz dönemi ve sonbahar/okul dönemi yoğunluk karşılaştırması</div>
+          </div>
+        </div>
+        <div class="chart-wrap" id="monthlyChart"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">🧩 İşlem Dağılımı & Hafta İçi / Sonu Kıyaslaması</div>
+            <div class="panel-note" id="eventTotalNote">-</div>
+          </div>
+        </div>
+        <div id="distBars"></div>
+        <hr style="border:none; border-top:1px solid var(--border); margin:14px 0;">
+        <div id="weekdayCompare" style="font-size:0.84rem; display:grid; grid-template-columns:1fr 1fr; gap:10px;"></div>
+      </div>
+    </div>
+
+    <!-- 180 Günlük Zaman Serisi -->
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">📈 Günlük Doluluk (%) ve Park Trendi</div>
+          <div class="panel-note">Mavi çizgi: Ortalama doluluk (%) · Yeşil barlar: Günlük park eden araç</div>
+        </div>
+        <div class="actions no-print">
+          <button class="range-btn" data-days="30" onclick="setRange(30)">Son 30 Gün</button>
+          <button class="range-btn" data-days="90" onclick="setRange(90)">Son 90 Gün</button>
+          <button class="range-btn active" data-days="180" onclick="setRange(180)">Tamamı (180 Gün)</button>
+        </div>
+      </div>
+      <div class="chart-wrap" id="dailyChart"></div>
+    </div>
+
+    <!-- Gün Seçimi: Saatlik Profil + Olay Günlüğü -->
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">🕒 Günlük Saatlik Yoğunluk & Olay Kayıtları</div>
+          <div class="panel-note">İncelemek istediğiniz günü seçin (yalnızca o günün detayı Firebase'den çekilir)</div>
+        </div>
+        <div class="actions">
+          <input type="date" id="datePicker" min="2026-06-15" max="2026-12-11" value="2026-12-11" onchange="loadDayDetail()" />
+          <select id="typeFilter" onchange="renderDayEvents()">
+            <option value="ALL">Tüm Olaylar</option>
+            <option value="PARK_EDILDI">PARK_EDILDI</option>
+            <option value="CIKIS_YAPILDI">CIKIS_YAPILDI</option>
+            <option value="REZERVE">REZERVE</option>
+            <option value="ZAMAN_ASIMI">ZAMAN_ASIMI</option>
+            <option value="YANLIS_PARK">YANLIS_PARK</option>
+            <option value="GIRIS_RET">GIRIS_RET</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="daySummaryLine" style="font-size:0.84rem; color:var(--muted); margin-bottom:10px;"></div>
+      <div class="chart-wrap" id="hourlyChart" style="margin-bottom:14px;"></div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Saat</th>
+              <th>İşlem Tipi</th>
+              <th>Slot</th>
+              <th>Kart UID</th>
+              <th>Süre</th>
+              <th>Açıklama</th>
+            </tr>
+          </thead>
+          <tbody id="eventsBody">
+            <tr><td colspan="6" style="text-align:center; color:var(--muted);">Yükleniyor...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="tooltip" class="tooltip"></div>
+
+  <script>
+    const DB_URL = "https://smartparking-iot-43f21-default-rtdb.firebaseio.com";
+    let gDailyList = [];
+    let gMonthlyList = [];
+    let gSelectedRange = 180;
+    let gDayEvents = [];
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function showTip(evt, html) {
+      const tip = document.getElementById("tooltip");
+      tip.innerHTML = html;
+      tip.style.display = "block";
+      tip.style.left = Math.min(window.innerWidth - 220, evt.clientX + 12) + "px";
+      tip.style.top = Math.max(10, evt.clientY - 12) + "px";
+    }
+    function hideTip() {
+      document.getElementById("tooltip").style.display = "none";
+    }
+
+    async function fetchJson(path) {
+      const res = await fetch(`${DB_URL}${path}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status} (${path})`);
+      return res.json();
+    }
+
+    async function loadLiveStatus() {
+      try {
+        const d = await fetchJson("/otopark/durum.json");
+        if (!d) return;
+        const entryTxt = d.barrier?.entry ? "Açık" : "Kapalı";
+        const exitTxt  = d.barrier?.exit ? "Açık" : "Kapalı";
+        document.getElementById("liveMeta").innerText =
+          `Boş: ${d.freeSlots}/${d.totalSlots} · Mod: ${d.isApMode ? "AP (Otopark-ESP)" : "Wi-Fi"} · Giriş: ${entryTxt} · Çıkış: ${exitTxt}`;
+        const slotsEl = document.getElementById("liveSlots");
+        slotsEl.innerHTML = (d.slots || []).map(s =>
+          `<span class="slot-chip s-${s.status}">Slot ${s.id}: ${esc(s.statusText)}</span>`
+        ).join("");
+      } catch (e) {
+        document.getElementById("liveMeta").innerText = "Canlı cihaz verisi okunamadı.";
+      }
+    }
+
+    async function loadAll() {
+      const errBox = document.getElementById("errorBox");
+      errBox.style.display = "none";
+      try {
+        const [ozet, aylik, gunluk] = await Promise.all([
+          fetchJson("/gecmis/ozet.json"),
+          fetchJson("/gecmis/aylik.json"),
+          fetchJson("/gecmis/gunluk.json"),
+        ]);
+
+        if (!ozet || !gunluk) {
+          throw new Error("Firebase /gecmis düğümü boş görünüyor. Önce --upload komutunu çalıştırın.");
+        }
+
+        document.getElementById("periodSubtitle").innerText =
+          `Dönem: ${ozet.baslangicTarihi} → ${ozet.bitisTarihi} (${ozet.toplamGun} Gün / ${ozet.toplamAy} Ay · ${ozet.toplamOlayKaydi.toLocaleString("tr-TR")} Olay Kaydı)`;
+
+        document.getElementById("kpiParked").innerText = ozet.toplamPark.toLocaleString("tr-TR");
+        document.getElementById("kpiDays").innerText = `Günlük ort. ${(ozet.toplamPark / ozet.toplamGun).toFixed(1)} araç`;
+        document.getElementById("kpiRes").innerText = ozet.toplamRezervasyon.toLocaleString("tr-TR");
+        const resSuccessRate = ozet.toplamRezervasyon > 0
+          ? (((ozet.toplamRezervasyon - ozet.toplamZamanAsimi - ozet.toplamIptal) / ozet.toplamRezervasyon) * 100).toFixed(1)
+          : "0";
+        document.getElementById("kpiResRate").innerText = `%${resSuccessRate} gerçekleşme oranı`;
+        document.getElementById("kpiOcc").innerText = `%${ozet.ortalamaDolulukPct}`;
+        document.getElementById("kpiPeak").innerText = `En yoğun: ${ozet.enYogunSaat}`;
+        document.getElementById("kpiStay").innerText = `${ozet.ortalamaKalisDk} dk`;
+        document.getElementById("kpiTimeout").innerText = `${ozet.toplamZamanAsimi} / ${ozet.toplamIptal}`;
+        document.getElementById("kpiCancelSub").innerText = `Zaman aşımı / İptal`;
+        document.getElementById("kpiWrong").innerText = `${ozet.toplamYanlisPark} / ${ozet.toplamGirisRet}`;
+        document.getElementById("kpiDeniedSub").innerText = `Yanlış park / Giriş reddi`;
+
+        gMonthlyList = Object.values(aylik || {}).sort((a, b) => a.ay.localeCompare(b.ay));
+        gDailyList = Object.values(gunluk || {}).sort((a, b) => a.tarih.localeCompare(b.tarih));
+
+        renderMonthlyChart();
+        renderDistribution(ozet);
+        renderDailyChart();
+
+        if (gDailyList.length > 0) {
+          const lastDate = gDailyList[gDailyList.length - 1].tarih;
+          const picker = document.getElementById("datePicker");
+          picker.min = gDailyList[0].tarih;
+          picker.max = lastDate;
+          if (!picker.value || picker.value < picker.min || picker.value > picker.max) {
+            picker.value = lastDate;
+          }
+        }
+
+        await Promise.all([loadLiveStatus(), loadDayDetail()]);
+      } catch (e) {
+        errBox.style.display = "block";
+        errBox.innerText = "Veri yüklenemedi: " + e.message;
+      }
+    }
+
+    function renderMonthlyChart() {
+      const wrap = document.getElementById("monthlyChart");
+      if (gMonthlyList.length === 0) { wrap.innerHTML = ""; return; }
+
+      const W = 680, H = 260, padL = 44, padR = 44, padT = 24, padB = 46;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const maxParked = Math.max(...gMonthlyList.map(m => m.parked), 10);
+      const step = plotW / gMonthlyList.length;
+      const barW = Math.min(46, step * 0.56);
+
+      let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+      for (let g = 0; g <= 4; g++) {
+        const y = padT + (plotH * g) / 4;
+        const v = Math.round(maxParked * (1 - g / 4));
+        svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#334155" stroke-dasharray="3 3" />`;
+        svg += `<text x="${padL - 6}" y="${y + 4}" fill="#94a3b8" font-size="10" text-anchor="end">${v}</text>`;
+        svg += `<text x="${W - padR + 6}" y="${y + 4}" fill="#60a5fa" font-size="10">${100 - g * 25}%</text>`;
+      }
+
+      const linePts = [];
+      gMonthlyList.forEach((m, i) => {
+        const cx = padL + step * i + step / 2;
+        const bh = (m.parked / maxParked) * plotH;
+        const bx = cx - barW / 2;
+        const by = padT + plotH - bh;
+        const occY = padT + plotH - (m.avgOccupancyPct / 100) * plotH;
+        linePts.push(`${cx.toFixed(1)},${occY.toFixed(1)}`);
+
+        const labelShort = m.ayAdi.split(" ")[1]?.replace(/[()]/g, "").slice(0, 3) || m.ay;
+        svg += `<rect x="${bx}" y="${by}" width="${barW}" height="${bh}" rx="6" fill="#10b981" opacity="0.82"
+          onmousemove="showTip(event, '<b>${esc(m.ayAdi)}</b><br>Park: ${m.parked} araç<br>Rezervasyon: ${m.reservations}<br>Ort. Doluluk: %${m.avgOccupancyPct}<br>Yanlış Park: ${m.wrongParks}')"
+          onmouseout="hideTip()" />`;
+        svg += `<text x="${cx}" y="${by - 5}" fill="#a7f3d0" font-size="10" text-anchor="middle">${m.parked}</text>`;
+        svg += `<text x="${cx}" y="${H - 22}" fill="#cbd5e1" font-size="11" text-anchor="middle">${esc(labelShort)}</text>`;
+        svg += `<text x="${cx}" y="${H - 8}" fill="#94a3b8" font-size="9" text-anchor="middle">%${m.avgOccupancyPct}</text>`;
+      });
+
+      svg += `<polyline fill="none" stroke="#3b82f6" stroke-width="2.5" points="${linePts.join(" ")}" />`;
+      linePts.forEach(pt => {
+        const [px, py] = pt.split(",");
+        svg += `<circle cx="${px}" cy="${py}" r="4" fill="#60a5fa" stroke="#0b1120" stroke-width="1.5" />`;
+      });
+      svg += `</svg>`;
+      wrap.innerHTML = svg;
+    }
+
+    function renderDistribution(ozet) {
+      document.getElementById("eventTotalNote").innerText =
+        `Toplam ${ozet.toplamOlayKaydi.toLocaleString("tr-TR")} işlem içinden ana olay kategorileri`;
+      const items = [
+        { label: "Başarılı Park", val: ozet.toplamPark, color: "var(--green)" },
+        { label: "Rezervasyon", val: ozet.toplamRezervasyon, color: "var(--yellow)" },
+        { label: "Zaman Aşımı", val: ozet.toplamZamanAsimi, color: "var(--purple)" },
+        { label: "İptal", val: ozet.toplamIptal, color: "#64748b" },
+        { label: "Yanlış Park Alarmı", val: ozet.toplamYanlisPark, color: "var(--red)" },
+        { label: "Yetkisiz / Dolu Ret", val: ozet.toplamGirisRet, color: "#fb7185" },
+      ];
+      const maxV = Math.max(...items.map(i => i.val), 1);
+      document.getElementById("distBars").innerHTML = items.map(it => `
+        <div class="dist-row">
+          <div class="dist-head"><span>${it.label}</span><b>${it.val.toLocaleString("tr-TR")}</b></div>
+          <div class="dist-track"><div class="dist-fill" style="width:${(it.val / maxV * 100).toFixed(1)}%; background:${it.color};"></div></div>
+        </div>
+      `).join("");
+
+      const wd = gDailyList.filter(d => d.gunTipi === "Hafta Ici");
+      const we = gDailyList.filter(d => d.gunTipi === "Hafta Sonu");
+      const avg = (arr, k) => arr.length ? (arr.reduce((s, x) => s + x[k], 0) / arr.length).toFixed(1) : "0";
+      document.getElementById("weekdayCompare").innerHTML = `
+        <div style="background:#0f172a; padding:10px; border-radius:8px;">
+          <div style="color:var(--muted); font-size:0.74rem;">Hafta İçi Ortalaması (${wd.length} gün)</div>
+          <div style="font-weight:700; margin-top:4px;">%${avg(wd, "avgOccupancyPct")} doluluk · ${avg(wd, "parked")} araç/gün</div>
+        </div>
+        <div style="background:#0f172a; padding:10px; border-radius:8px;">
+          <div style="color:var(--muted); font-size:0.74rem;">Hafta Sonu Ortalaması (${we.length} gün)</div>
+          <div style="font-weight:700; margin-top:4px;">%${avg(we, "avgOccupancyPct")} doluluk · ${avg(we, "parked")} araç/gün</div>
+        </div>
+      `;
+    }
+
+    function setRange(days) {
+      gSelectedRange = days;
+      document.querySelectorAll(".range-btn").forEach(b => {
+        b.classList.toggle("active", Number(b.dataset.days) === days);
+      });
+      renderDailyChart();
+    }
+
+    function renderDailyChart() {
+      const wrap = document.getElementById("dailyChart");
+      const slice = gDailyList.slice(-gSelectedRange);
+      if (slice.length === 0) { wrap.innerHTML = ""; return; }
+
+      const W = 1160, H = 260, padL = 42, padR = 42, padT = 20, padB = 34;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const maxParked = Math.max(...slice.map(d => d.parked), 10);
+      const step = plotW / slice.length;
+      const barW = Math.max(2, step * 0.65);
+
+      let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+      for (let g = 0; g <= 4; g++) {
+        const y = padT + (plotH * g) / 4;
+        svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#334155" stroke-dasharray="3 3" />`;
+        svg += `<text x="${padL - 6}" y="${y + 4}" fill="#60a5fa" font-size="10" text-anchor="end">${100 - g * 25}%</text>`;
+        svg += `<text x="${W - padR + 6}" y="${y + 4}" fill="#34d399" font-size="10">${Math.round(maxParked * (1 - g / 4))}</text>`;
+      }
+
+      const pts = [];
+      const labelEvery = Math.max(1, Math.floor(slice.length / 10));
+      slice.forEach((d, i) => {
+        const cx = padL + step * i + step / 2;
+        const bh = (d.parked / maxParked) * plotH;
+        const by = padT + plotH - bh;
+        const occY = padT + plotH - (d.avgOccupancyPct / 100) * plotH;
+        pts.push(`${cx.toFixed(1)},${occY.toFixed(1)}`);
+
+        svg += `<rect x="${cx - barW / 2}" y="${by}" width="${barW}" height="${bh}" fill="#10b981" opacity="0.45"
+          onmousemove="showTip(event, '<b>${d.tarih}</b> (${d.gunTipi})<br>Park: ${d.parked} · Rez: ${d.reservations}<br>Ort. Doluluk: %${d.avgOccupancyPct}<br>Pik Saat: ${d.peakHour}')"
+          onmouseout="hideTip()" onclick="selectDate('${d.tarih}')" />`;
+
+        if (i % labelEvery === 0 || i === slice.length - 1) {
+          svg += `<text x="${cx}" y="${H - 10}" fill="#94a3b8" font-size="10" text-anchor="middle">${d.tarih.slice(5)}</text>`;
+        }
+      });
+
+      svg += `<polyline fill="none" stroke="#3b82f6" stroke-width="2" points="${pts.join(" ")}" />`;
+      svg += `</svg>`;
+      wrap.innerHTML = svg;
+    }
+
+    function selectDate(dateStr) {
+      document.getElementById("datePicker").value = dateStr;
+      loadDayDetail();
+    }
+
+    async function loadDayDetail() {
+      const dateStr = document.getElementById("datePicker").value;
+      if (!dateStr) return;
+
+      const dayInfo = gDailyList.find(d => d.tarih === dateStr);
+      document.getElementById("daySummaryLine").innerText = dayInfo
+        ? `${dayInfo.tarih} (${dayInfo.gunTipi}) · Park: ${dayInfo.parked} · Rezervasyon: ${dayInfo.reservations} · Zaman Aşımı: ${dayInfo.timeouts} · Yanlış Park: ${dayInfo.wrongParks} · Ort. Doluluk: %${dayInfo.avgOccupancyPct}`
+        : `${dateStr} verisi yükleniyor...`;
+
+      try {
+        const [hourlyObj, eventsObj] = await Promise.all([
+          fetchJson(`/gecmis/saatlik/${dateStr}.json`),
+          fetchJson(`/gecmis/olaylar/${dateStr}.json`),
+        ]);
+        renderHourlyChart(hourlyObj || {});
+        gDayEvents = Object.values(eventsObj || {}).sort((a, b) => a.ts - b.ts);
+        renderDayEvents();
+      } catch (e) {
+        document.getElementById("hourlyChart").innerHTML = "";
+        document.getElementById("eventsBody").innerHTML =
+          `<tr><td colspan="6" style="text-align:center; color:var(--red);">Gün detayı yüklenemedi: ${esc(e.message)}</td></tr>`;
+      }
+    }
+
+    function renderHourlyChart(hourlyObj) {
+      const wrap = document.getElementById("hourlyChart");
+      const hours = Object.keys(hourlyObj).sort();
+      if (hours.length === 0) { wrap.innerHTML = ""; return; }
+
+      const W = 1160, H = 180, padL = 40, padR = 20, padT = 16, padB = 28;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const step = plotW / hours.length;
+      const barW = step * 0.62;
+
+      let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+      for (let g = 0; g <= 4; g++) {
+        const y = padT + (plotH * g) / 4;
+        svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#334155" stroke-dasharray="3 3" />`;
+        svg += `<text x="${padL - 6}" y="${y + 4}" fill="#94a3b8" font-size="10" text-anchor="end">${100 - g * 25}%</text>`;
+      }
+
+      hours.forEach((h, i) => {
+        const item = hourlyObj[h];
+        const cx = padL + step * i + step / 2;
+        const bh = (item.occupancyPct / 100) * plotH;
+        const by = padT + plotH - bh;
+        const col = item.occupancyPct >= 75 ? "#ef4444" : (item.occupancyPct >= 45 ? "#f59e0b" : "#10b981");
+        svg += `<rect x="${cx - barW / 2}" y="${by}" width="${barW}" height="${bh}" rx="4" fill="${col}" opacity="0.85"
+          onmousemove="showTip(event, '<b>Saat ${h}:00</b><br>Doluluk: %${item.occupancyPct}<br>Dolu: ${item.occupiedSlots} · Rez: ${item.reservedSlots} · Boş: ${item.freeSlots}')"
+          onmouseout="hideTip()" />`;
+        svg += `<text x="${cx}" y="${H - 8}" fill="#94a3b8" font-size="10" text-anchor="middle">${h}</text>`;
+      });
+      svg += `</svg>`;
+      wrap.innerHTML = svg;
+    }
+
+    function renderDayEvents() {
+      const filter = document.getElementById("typeFilter").value;
+      const rows = filter === "ALL" ? gDayEvents : gDayEvents.filter(e => e.type === filter);
+      const tbody = document.getElementById("eventsBody");
+      if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--muted);">Bu filtreye uygun kayıt yok.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = rows.map(e => `
+        <tr>
+          <td>${esc((e.tarihSaat || "").slice(11))}</td>
+          <td><span class="tag t-${esc(e.type)}">${esc(e.type)}</span></td>
+          <td>${e.slot > 0 ? "Slot " + esc(e.slot) : "-"}</td>
+          <td style="font-family:monospace; color:#c4b5fd;">${esc(e.cardUid || "-")}</td>
+          <td>${e.stayMin ? esc(e.stayMin) + " dk" : "-"}</td>
+          <td>${esc(e.msg)}</td>
+        </tr>
+      `).join("");
+    }
+
+    loadAll();
+    setInterval(loadLiveStatus, 5000);
+  </script>
+</body>
+</html>
